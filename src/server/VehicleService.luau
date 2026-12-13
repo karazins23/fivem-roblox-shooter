@@ -12,6 +12,7 @@ local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local CarPhysics = require(ReplicatedStorage.Shared.CarPhysics)
+local MovementConfig = require(ReplicatedStorage.Shared.MovementConfig)
 local CarBuilder = require(script.Parent.CarBuilder)
 local GameState = require(script.Parent.GameState)
 
@@ -201,6 +202,9 @@ local function exitCar(player: Player, humanoid: Humanoid)
 		return
 	end
 	local car = VehicleService.getCarFromPart(seat)
+	local carVelocity = if car and car.PrimaryPart
+		then car.PrimaryPart.AssemblyLinearVelocity
+		else Vector3.zero
 	busy[player] = true
 	setBusyFor(character, Config.EXIT_CAR_TIME + Config.EXIT_SHOOT_DELAY)
 	local doorName = seat:GetAttribute("Door")
@@ -224,6 +228,14 @@ local function exitCar(player: Player, humanoid: Humanoid)
 	end)
 	root.Anchored = false
 	root.AssemblyLinearVelocity = Vector3.zero
+	-- Hop-out boost: the player's computer keeps some of the car's speed (MovementController).
+	local hop = MovementConfig.HopOut
+	local carry = Vector3.new(carVelocity.X, 0, carVelocity.Z) * hop.carry
+	if carry.Magnitude > hop.maxSpeed then
+		carry = carry.Unit * hop.maxSpeed
+	end
+	character:SetAttribute("HopOutVelocity", carry)
+	character:SetAttribute("HopOutAt", os.clock())
 
 	if car and doorName then
 		task.delay(0.15, function()
