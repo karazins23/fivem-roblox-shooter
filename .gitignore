@@ -9,3 +9,6 @@ Packages/
 ServerPackages/
 .DS_Store
 roblox.yml
+
+# Python cache from the Blender scripts
+__pycache__/
