@@ -16,6 +16,7 @@
 ]]
 
 local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
+local ModelLibrary = require(script.Parent.ModelLibrary)
 
 local MapBuilder = {}
 
@@ -72,6 +73,9 @@ local function makePart(
 	part.CFrame = cframe
 	part.Color = color
 	part.Material = material or Enum.Material.SmoothPlastic
+	if part.Material == Enum.Material.Glass then
+		part.Reflectance = 0.3 -- shiny windows (looks best with Future lighting)
+	end
 	if shape then
 		part.Shape = shape
 	end
@@ -99,6 +103,23 @@ local function blockCenter(i: number, j: number): Vector3
 		return -HALF + STREET + BLOCK / 2 + n * (BLOCK + STREET)
 	end
 	return Vector3.new(axis(i), 0, axis(j))
+end
+
+-- Place a real model (from assets/Models) and its mirrored twin. `frame` is a point on
+-- the ground; the model is scaled to fit `fitSize` and centred there.
+local function twinModel(template: Model, frame: CFrame, fitSize: Vector3, alignLongSideToZ: boolean)
+	for _, where in { frame, MIRROR * frame } do
+		local copy = ModelLibrary.cleanCopy(template, true)
+		ModelLibrary.fitTo(copy, where, fitSize, alignLongSideToZ, template)
+		copy.Parent = mapFolder
+	end
+end
+
+local function pick(list: { Model }, rng: Random): Model?
+	if #list == 0 then
+		return nil
+	end
+	return list[rng:NextInteger(1, #list)]
 end
 
 -- Small pieces of cover, placed relative to a block's centre ---------------------------------
@@ -139,6 +160,12 @@ end
 
 local function tree(base: CFrame, x: number, z: number, rng: Random)
 	local height = rng:NextNumber(10, 16)
+	local template = pick(ModelLibrary.list("Trees"), rng)
+	if template then
+		local spin = CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+		twinModel(template, base * CFrame.new(x, CURB, z) * spin, Vector3.new(30, height + 10, 30), false)
+		return
+	end
 	twin(
 		"TreeTrunk",
 		Vector3.new(height, 1.6, 1.6),
@@ -175,6 +202,11 @@ local function building(
 	height: number,
 	rng: Random
 )
+	local template = pick(ModelLibrary.list("Buildings"), rng)
+	if template then
+		twinModel(template, base * CFrame.new(x, CURB, z), Vector3.new(width, 0, depth), false)
+		return
+	end
 	local color = PALETTE[rng:NextInteger(1, #PALETTE)]
 	local floorHeight = 10
 	local floors = math.max(2, math.floor(height / floorHeight))
@@ -254,7 +286,7 @@ local function building(
 end
 
 local function cityBlock(base: CFrame, rng: Random)
-	sidewalk(base, Color3.fromRGB(165, 165, 160), Enum.Material.Concrete)
+	sidewalk(base, Color3.fromRGB(165, 165, 160), Enum.Material.Pavement)
 	-- 2 x 2 lots with a 12 stud alley cross in the middle
 	for _, lx in { -33, 33 } do
 		for _, lz in { -33, 33 } do
@@ -379,6 +411,11 @@ end
 -- A parked car on the street: solid cover you can hide behind (it doesn't move).
 local function parkedCar(base: CFrame, x: number, z: number, rotation: number, rng: Random)
 	local cf = base * CFrame.new(x, 0, z) * CFrame.Angles(0, rotation, 0)
+	local template = pick(ModelLibrary.list("Car"), rng)
+	if template then
+		twinModel(template, cf, Vector3.new(7.5, 0, 15.5), true)
+		return
+	end
 	local paint = PARKED_COLORS[rng:NextInteger(1, #PARKED_COLORS)]
 	twin(
 		"ParkedCarBody",

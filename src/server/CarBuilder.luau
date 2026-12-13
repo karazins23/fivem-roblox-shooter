@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local ModelLibrary = require(script.Parent.ModelLibrary)
 
 local CarBuilder = {}
 
@@ -91,6 +92,7 @@ function CarBuilder.build(
 	chassis.CFrame = cframe * CFrame.new(0, SPAWN_HEIGHT, 0)
 	chassis.Color = teamColor
 	chassis.Material = Enum.Material.SmoothPlastic
+	chassis.Reflectance = 0.12
 	chassis.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.2) -- density, friction, elasticity
 	chassis.RootPriority = 100 -- keep the chassis as the physics root, even with people seated
 	chassis.CollisionGroup = Config.CollisionGroups.Cars
@@ -156,8 +158,10 @@ function CarBuilder.build(
 		return part
 	end
 
-	body("Hood", Vector3.new(7, 1.2, 4), CFrame.new(0, 1.2, -5.5), paint, Enum.Material.SmoothPlastic)
-	body("Trunk", Vector3.new(7, 1.4, 2.8), CFrame.new(0, 1.3, 6.1), paint, Enum.Material.SmoothPlastic)
+	body("Hood", Vector3.new(7, 1.2, 4), CFrame.new(0, 1.2, -5.5), paint, Enum.Material.SmoothPlastic).Reflectance =
+		0.12
+	body("Trunk", Vector3.new(7, 1.4, 2.8), CFrame.new(0, 1.3, 6.1), paint, Enum.Material.SmoothPlastic).Reflectance =
+		0.12
 	decor("HoodStripe", Vector3.new(1.2, 0.05, 4), CFrame.new(0, 1.82, -5.5), Color3.fromRGB(235, 235, 235))
 	decor("FrontBumper", Vector3.new(7.4, 0.9, 0.8), CFrame.new(0, -0.1, -7.75), trim)
 	decor("RearBumper", Vector3.new(7.4, 0.9, 0.8), CFrame.new(0, -0.1, 7.75), trim)
@@ -171,6 +175,7 @@ function CarBuilder.build(
 		Enum.Material.Glass
 	)
 	windshield.Transparency = 0.55
+	windshield.Reflectance = 0.25
 	decor(
 		"WindshieldFrame",
 		Vector3.new(6.8, 0.25, 0.3),
@@ -204,6 +209,7 @@ function CarBuilder.build(
 		door.Size = Vector3.new(0.35, 1.3, DOOR_LENGTH)
 		door.Color = paint
 		door.Material = Enum.Material.SmoothPlastic
+		door.Reflectance = 0.12
 		door.Massless = true
 		door.CanCollide = false
 		door.CollisionGroup = Config.CollisionGroups.Cars
@@ -319,8 +325,44 @@ function CarBuilder.build(
 	smokeAttachment.Parent = chassis
 	smoke.Parent = smokeAttachment
 
+	-- A real 3D car model (assets/Models/Car) replaces the greybox body if there is one.
+	local templates = ModelLibrary.list("Car")
+	if templates[1] then
+		CarBuilder.applyCustomBody(car, chassis, templates[1])
+	end
+
 	car.Parent = parent
 	return car
+end
+
+-- How far below the chassis centre the ground is when the car rests on its springs.
+local GROUND_BELOW_CHASSIS = 2.2
+local CUSTOM_BODY_SIZE = Vector3.new(8, 0, 16.5) -- the space a custom model is scaled to fit (width, -, length)
+
+-- Hide the greybox body and weld a cleaned copy of a real car model in its place.
+-- The greybox chassis, seats and doors stay (invisible) because the physics and the
+-- get-in/out system use them.
+function CarBuilder.applyCustomBody(car: Model, chassis: BasePart, template: Model)
+	for _, part in car:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.Transparency = 1
+			if part ~= chassis then
+				part.CanQuery = false -- bullets hit the new model instead
+			end
+		end
+	end
+	local customBody = ModelLibrary.cleanCopy(template, false)
+	customBody.Name = "CustomBody"
+	local ground = chassis.CFrame * CFrame.new(0, -GROUND_BELOW_CHASSIS, 0)
+	ModelLibrary.fitTo(customBody, ground, CUSTOM_BODY_SIZE, true, template)
+	for _, part in customBody:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.CollisionGroup = Config.CollisionGroups.Cars
+			weld(chassis, part)
+		end
+	end
+	customBody.Parent = car
+	car:SetAttribute("CustomBody", true)
 end
 
 -- Swing a door open or shut over `duration` seconds.
