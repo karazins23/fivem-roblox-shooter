@@ -27,7 +27,9 @@ stubbed Elo system. Nothing is pretty yet. It's built so we can test whether the
 | Round loop: 3 min rounds, last team standing, first to 5 | Working |
 | Practice dummies when you test alone | Working |
 | Elo on the player list, updated after each match | Working, but **not saved** (resets when the server closes) |
-| Saving data (ProfileStore), matchmaking, sounds, real art, minimap | Not yet |
+| Real 3D models: drop car, building and tree models into `assets/Models` (see below) | Ready for models |
+| Realistic lighting: Future lighting, sky, sun rays, bloom, depth of field, reflections | Working |
+| Saving data (ProfileStore), matchmaking, sounds, minimap | Not yet |
 
 ---
 
@@ -155,11 +157,58 @@ Save the file and press Play again.
 
 ---
 
+## Making it look real: adding 3D models
+
+Everything you see right now is built from code out of plain blocks. A realistic look needs
+real 3D models (meshes with textures). You don't need to code anything for this: drop models
+into the right folder and the game uses them automatically. It scales them to fit, puts them
+in place, and deletes any scripts hidden inside them.
+
+| Folder in the repo | What to put there | Where the game uses it |
+| --- | --- | --- |
+| `assets/Models/Car/` | Car models | The first one replaces the body of the team cars. All of them are used for parked cars on the streets. |
+| `assets/Models/Buildings/` | Building models | Every building spot in the city picks one and scales it to fit. |
+| `assets/Models/Trees/` | Tree models | Trees in the parks. |
+
+If a folder is empty, the game keeps using the block version.
+
+### Step by step: add a car from the Toolbox
+1. In Studio, open the **Toolbox** (View tab → Toolbox) and choose **Models**.
+2. Search for something like `sedan`, `car`, `muscle car` or `suv`. A good model:
+   - is made by a **verified creator** (blue check mark) or has lots of likes and uses,
+   - looks smooth (made of meshes, not hundreds of blocks),
+   - is not huge (it's fine if it's a bit big or small, because the game resizes it).
+3. Click it to insert it into the game. In the **Explorer**, click the arrow next to it to see what's inside.
+4. **Safety check (important):** free models sometimes hide scripts that can hurt your game
+   (backdoors, viruses, lag). Type `script` into the Explorer search box. If anything inside your
+   model shows up, delete it. A car or building model should contain **no** scripts.
+   (The game also deletes scripts from these models automatically, but don't rely on that alone.)
+5. Make sure the thing you inserted is a **Model** (the icon looks like a little box). Rename it, for example `Sedan`.
+6. Right-click it → **Save to File…** (or *Save as Local File*) and save it as
+   `assets/Models/Car/Sedan.rbxm` inside your project folder.
+7. Delete it from the Workspace. Rojo picks up the new file by itself. Press **F5**: your team cars now look like that model.
+8. If the car looks like it drives **backwards**: select the model, go to Properties → Attributes → **+**,
+   add a boolean attribute named `TurnAround`, tick it, and save the file again (same name, overwrite).
+   Use a number attribute `ScaleMultiplier` (like `1.2`) to make it bigger or smaller.
+9. In GitHub Desktop, commit the new `.rbxm` file so it's saved in the repo.
+
+Buildings and trees work the same way: save them into `assets/Models/Buildings/` or `assets/Models/Trees/`.
+For buildings, pick models that are one building (not a whole city), and add a few different
+ones so the city isn't the same building everywhere.
+
+### Graphics settings
+The game uses Roblox's best lighting ("Future"), with shadows, sun rays and reflections. To see it
+properly, set your graphics high: in Studio, **File → Studio Settings → Rendering → Editor Quality Level**
+to a high level, and in a play test press **Esc → Settings → Graphics Quality** and turn it up.
+
+---
+
 ## Where things are
 
 ```
 default.project.json      Tells Rojo where each folder goes inside Roblox
 rokit.toml                Tool versions (rojo, selene, stylua)
+assets/Models/            Your 3D models (.rbxm): Car, Buildings, Trees
 src/
   shared/                 -> ReplicatedStorage.Shared (both server and client use these)
     Config.luau           ALL the game rules and feel numbers
@@ -176,6 +225,7 @@ src/
     TeamService.luau      Blue / Red / Spectators, team balancing
     RankedService.luau    Elo, kills, deaths on the player list
     DataService.luau      Saving (STUB: swap in ProfileStore later)
+    ModelLibrary.luau     Uses your 3D models from assets/Models (cleans, scales and places them)
     Dummies.luau          Practice targets for solo testing
   client/                 -> StarterPlayerScripts.Client
     init.client.luau      Starts everything on the player's side
