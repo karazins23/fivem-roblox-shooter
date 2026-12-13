@@ -1,0 +1,86 @@
+{
+  "name": "HopoutShooter",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      },
+      "Remotes": {
+        "$className": "Folder",
+        "Fire": {
+          "$className": "RemoteEvent"
+        },
+        "Reload": {
+          "$className": "RemoteEvent"
+        },
+        "Equip": {
+          "$className": "RemoteEvent"
+        },
+        "ShotFx": {
+          "$className": "RemoteEvent"
+        },
+        "HitConfirm": {
+          "$className": "RemoteEvent"
+        },
+        "AmmoUpdate": {
+          "$className": "RemoteEvent"
+        },
+        "KillFeed": {
+          "$className": "RemoteEvent"
+        }
+      },
+      "GameState": {
+        "$className": "Folder"
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Players": {
+      "$properties": {
+        "CharacterAutoLoads": false
+      }
+    },
+    "Workspace": {
+      "Baseplate": {
+        "$className": "Part",
+        "$properties": {
+          "Anchored": true,
+          "Size": [
+            512,
+            2,
+            512
+          ],
+          "Position": [
+            0,
+            -1,
+            0
+          ],
+          "Color": [
+            0.33,
+            0.35,
+            0.37
+          ],
+          "Material": "Asphalt",
+          "Locked": true
+        }
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "ClockTime": 14,
+        "Brightness": 2
+      }
+    }
+  }
+}
