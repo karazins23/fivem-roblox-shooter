@@ -1,7 +1,8 @@
 --[[
 	Hud
 	All on-screen UI, built in code: score and timer at the top, a banner for round
-	messages, the crosshair, a hitmarker, ammo, health and a kill feed.
+	messages, the crosshair, a hitmarker, ammo, health, a kill feed, car speed and
+	damage, the "F Enter car" prompt, and markers over your teammates.
 	The top part reads the match state from ReplicatedStorage.GameState attributes.
 ]]
 
@@ -10,6 +11,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local CameraController = require(script.Parent.CameraController)
+local VehicleController = require(script.Parent.VehicleController)
 
 local player = Players.LocalPlayer
 local gameState = ReplicatedStorage:WaitForChild("GameState")
@@ -26,6 +29,9 @@ local weaponLabel: TextLabel
 local healthLabel: TextLabel
 local hitmarker: TextLabel
 local feed: Frame
+local promptLabel: TextLabel
+local carLabel: TextLabel
+local crosshairLines: { Frame } = {}
 local hitmarkerToken = 0
 
 local function label(
@@ -68,6 +74,7 @@ local function buildCrosshair(parent: Instance)
 		line.BackgroundColor3 = Color3.new(1, 1, 1)
 		line.BorderSizePixel = 0
 		line.Parent = center
+		table.insert(crosshairLines, line)
 	end
 	local dot = Instance.new("Frame")
 	dot.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -116,7 +123,8 @@ function Hud.init()
 
 	local help =
 		label("Help", UDim2.fromOffset(700, 20), UDim2.new(0.5, 0, 1, -12), Vector2.new(0.5, 1), 14, gui)
-	help.Text = "LMB shoot   RMB aim   R reload   1 Rifle   2 Pistol   Space hop out   hold Alt to free mouse"
+	help.Text =
+		"LMB shoot   RMB aim   Shift sprint   R reload   1 Rifle   2 Pistol   F car in/out   Space handbrake   hold Alt: mouse"
 	help.TextTransparency = 0.3
 
 	buildCrosshair(gui)
@@ -130,6 +138,11 @@ function Hud.init()
 	)
 	hitmarker.Text = "X"
 	hitmarker.Visible = false
+
+	promptLabel =
+		label("Prompt", UDim2.fromOffset(400, 30), UDim2.fromScale(0.5, 0.68), Vector2.new(0.5, 0.5), 22, gui)
+	carLabel =
+		label("Car", UDim2.fromOffset(400, 34), UDim2.new(0.5, 0, 1, -50), Vector2.new(0.5, 1), 26, gui)
 
 	feed = Instance.new("Frame")
 	feed.Name = "KillFeed"
@@ -166,6 +179,65 @@ function Hud.init()
 		teamLabel.TextColor3 = if team then team.TeamColor.Color else Color3.new(1, 1, 1)
 		ammoLabel.Visible = inRound
 		weaponLabel.Visible = inRound
+
+		-- Full crosshair only while aiming; a dot otherwise.
+		for _, line in crosshairLines do
+			line.Visible = CameraController.aiming
+		end
+
+		-- Car speed and damage, or the "get in" prompt.
+		local car, isDriver = VehicleController.getCurrentCar()
+		if car and car.PrimaryPart then
+			local speed = car.PrimaryPart.AssemblyLinearVelocity.Magnitude -- studs/s is about km/h
+			local health = (car:GetAttribute("Health") or 0) / Config.Car.maxHealth
+			local status = if car:GetAttribute("Broken")
+				then "BROKEN DOWN"
+				else string.format("CAR %d%%", math.ceil(health * 100))
+			carLabel.Text = string.format("%d KM/H    %s", math.floor(speed), status)
+			promptLabel.Text = if isDriver
+				then "[F] Get out    [Space] Handbrake"
+				else "[F] Get out    You can shoot from here"
+		else
+			carLabel.Text = ""
+			local nearby = humanoid and humanoid.Health > 0 and VehicleController.getNearbyCar()
+			promptLabel.Text = if nearby then "[F] Get in" else ""
+		end
+	end)
+
+	-- Markers over teammates, so you can find each other on a big map.
+	task.spawn(function()
+		while true do
+			for _, other in Players:GetPlayers() do
+				local otherCharacter = other.Character
+				local head = otherCharacter and otherCharacter:FindFirstChild("Head")
+				if
+					other ~= player
+					and head
+					and not head:FindFirstChild("TeamMarker")
+					and other.Team == player.Team
+					and otherCharacter:GetAttribute("InRound")
+				then
+					local marker = Instance.new("BillboardGui")
+					marker.Name = "TeamMarker"
+					marker.AlwaysOnTop = true
+					marker.Size = UDim2.fromOffset(12, 12)
+					marker.StudsOffset = Vector3.new(0, 2.5, 0)
+					marker.LightInfluence = 0
+					local dot = Instance.new("Frame")
+					dot.Size = UDim2.fromScale(1, 1)
+					dot.BackgroundColor3 = if other.Team
+						then other.Team.TeamColor.Color
+						else Color3.new(1, 1, 1)
+					dot.BorderSizePixel = 0
+					local corner = Instance.new("UICorner")
+					corner.CornerRadius = UDim.new(1, 0)
+					corner.Parent = dot
+					dot.Parent = marker
+					marker.Parent = head
+				end
+			end
+			task.wait(0.5)
+		end
 	end)
 end
 

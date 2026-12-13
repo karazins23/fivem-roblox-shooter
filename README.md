@@ -1,10 +1,11 @@
 # Hopout Shooter (Roblox)
 
 A ranked, 5v5, third-person shooter for Roblox, inspired by FiveM "hopout" servers.
-Every round, both teams pull up in a car, hop out, and fight. First team to win 4 rounds wins the match.
+Every round both teams start in their garage, jump in their cars, drive around the city hunting
+each other, then hop out and fight. One life per round. First team to win 5 rounds wins the match.
 
-This is the **first playable prototype**: greybox map, two guns, cars that drive in, a full
-round loop, and a stubbed Elo system. Nothing is pretty yet. It's built so we can test whether the game is fun.
+This is an early **prototype**: greybox city, two guns, drivable cars, a full round loop and a
+stubbed Elo system. Nothing is pretty yet. It's built so we can test whether the game is fun.
 
 ---
 
@@ -13,14 +14,18 @@ round loop, and a stubbed Elo system. Nothing is pretty yet. It's built so we ca
 | Feature | Status |
 | --- | --- |
 | 5v5 teams (Blue vs Red), auto-balanced each match | Working |
-| Cars pull up every round, you hop out with **Space** | Working (scripted drive, not player-driven yet) |
-| Over-the-shoulder third-person camera, aim with right mouse | Working |
-| Rifle (auto) and Pistol (semi-auto), reload, headshots | Working |
+| Big greybox city: 6x6 blocks of buildings, parking lots, parks, alleys; both halves mirrored | Working |
+| 3 drivable cars per team, F to get in/out, custom arcade handling with handbrake drifts | Working (needs tuning in Studio) |
+| Passengers can shoot from cars, drivers can't | Working |
+| Cars can be shot until they break down (smoke, can't drive) | Working |
+| Cars pass through people, so nobody gets run over | Working |
+| Free third-person camera; over-the-shoulder only while aiming; sprint | Working |
+| Rifle (auto) and Pistol (semi-auto): recoil, spread bloom, muzzle flash, headshots | Working |
 | Server checks every shot (no shooting through walls, no fast-fire, no infinite ammo) | Working |
-| Round loop: last team standing, 90 s timer, first to 4 | Working |
+| Round loop: 3 min rounds, last team standing, first to 5 | Working |
 | Practice dummies when you test alone | Working |
 | Elo on the player list, updated after each match | Working, but **not saved** (resets when the server closes) |
-| Saving data (ProfileStore), matchmaking, sounds, real art | Not yet |
+| Saving data (ProfileStore), matchmaking, sounds, real art, minimap | Not yet |
 
 ---
 
@@ -105,29 +110,45 @@ Press **F5** (or **Home → Play**). You'll be put on Blue. Red has no players, 
 
 What should happen:
 1. "Match starting..." for 5 seconds.
-2. You spawn sitting in a blue car outside the map, and it drives in (you can't get out while it moves).
-3. "HOP OUT!" appears: press **Space** to jump out (after 1.5 s you're pushed out anyway).
-4. Shoot the red dummies. When all 3 are down, Blue wins the round.
-5. First to 4 rounds wins the match, then it starts over.
+2. You spawn on foot in the blue garage (south-west corner) next to 3 blue cars.
+   Walk up to one and press **F** to get in. You can't drive or shoot for the first 5 seconds.
+3. "GO!": drive with **W A S D**, **Space** for the handbrake. The red garage is in the opposite
+   (north-east) corner of the city.
+4. Press **F** to hop out. Shoot the red dummies. When all 3 are down, Blue wins the round.
+5. First to 5 rounds wins the match, then it starts over.
 
 Stop with **Shift+F5**.
 
 ### 4. Playtest with several players (on your own PC)
 **Test tab → Clients and Servers →** pick **2 Players** (or more) → **Start**.
-Studio opens a server window and one window per player. Each player is put on a team, and the two
-cars pull up from opposite sides. Click **Cleanup** in the Test tab to close them all.
+Studio opens a server window and one window per player. Each player is put on a team.
+Get in the same car with two players to try shooting as a passenger.
+Click **Cleanup** in the Test tab to close them all.
 
 ### Controls
 
-| Key | Action |
-| --- | --- |
-| Mouse | Look / aim |
-| Left mouse | Shoot |
-| Right mouse (hold) | Aim (zoom in, tighter spread) |
-| R | Reload |
-| 1 / 2 | Rifle / Pistol |
-| Space | Hop out of the car (once it has stopped), jump |
-| Left Alt (hold) | Free the mouse cursor |
+| Key | On foot | In a car |
+| --- | --- | --- |
+| Mouse | Look around (camera is free) | Look around |
+| Right mouse (hold) | Aim over the shoulder | Aim (passengers only) |
+| Left mouse | Shoot (hip fire if not aiming) | Shoot (passengers only) |
+| W A S D | Move | Gas / brake / reverse, steer (driver) |
+| Left Shift | Sprint | |
+| Space | Jump | Handbrake (driver) |
+| F | Get in the nearest car | Get out |
+| R | Reload | Reload |
+| 1 / 2 | Rifle / Pistol | Rifle / Pistol |
+| Left Alt (hold) | Free the mouse cursor | Free the mouse cursor |
+
+### Tuning the feel
+Almost everything about how the game feels is a number in `src/shared/Config.luau`:
+- **Cars:** `Config.Car` (top speed, acceleration, turn rate, grip, drift grip, suspension, car health)
+- **Walking:** `WALK_SPEED`, `SPRINT_SPEED`, `AIM_WALK_SPEED`, `JUMP_HEIGHT`
+- **Camera:** `CAMERA_DISTANCE`, `CAR_CAMERA_DISTANCE`, `AIM_SHOULDER_OFFSET`, `FOV`, `AIM_FOV`
+- **Guns:** `src/shared/Weapons.luau` (damage, fire rate, spread, bloom, recoil)
+- **Map:** change `MAP_SEED` in `src/server/MapBuilder.luau` for a different random city
+
+Save the file and press Play again.
 
 ---
 
@@ -138,33 +159,34 @@ default.project.json      Tells Rojo where each folder goes inside Roblox
 rokit.toml                Tool versions (rojo, selene, stylua)
 src/
   shared/                 -> ReplicatedStorage.Shared (both server and client use these)
-    Config.luau           ALL the game rules: team size, round time, rounds to win, camera...
-    Weapons.luau          Gun stats: damage, fire rate, magazine, spread...
+    Config.luau           ALL the game rules and feel numbers
+    Weapons.luau          Gun stats: damage, fire rate, magazine, spread, recoil...
+    CarPhysics.luau       Car handling (suspension, grip, engine, steering)
     Elo.luau              Ranked rating math
   server/                 -> ServerScriptService.Server
     init.server.luau      Starts everything
-    RoundService.luau     The match loop: cars, hop-out, round wins, match end
+    RoundService.luau     The match loop: spawning, round wins, match end
+    VehicleService.luau   Spawning cars, F to get in/out, who simulates each car, car damage
+    CarBuilder.luau       Builds a car out of parts
     CombatService.luau    Checks every shot and deals damage
-    CarBuilder.luau       Builds the car and drives it
-    MapBuilder.luau       Builds the greybox map out of blocks
+    MapBuilder.luau       Builds the greybox city out of blocks
     TeamService.luau      Blue / Red / Spectators, team balancing
     RankedService.luau    Elo, kills, deaths on the player list
     DataService.luau      Saving (STUB: swap in ProfileStore later)
     Dummies.luau          Practice targets for solo testing
   client/                 -> StarterPlayerScripts.Client
     init.client.luau      Starts everything on the player's side
-    CameraController.luau Over-the-shoulder camera
+    CameraController.luau Free camera, over-the-shoulder aim
+    MovementController.luau  Walk / sprint / aim speeds
+    VehicleController.luau   F key, driving your car, handbrake
     WeaponController.luau Shooting, reloading, switching guns
-    RideController.luau   Stops you jumping out while the car is moving
-    Hud.luau              Score, timer, banner, crosshair, ammo, kill feed
-    Effects.luau          Bullet tracers
+    Hud.luau              Score, timer, crosshair, ammo, car speed, prompts, teammate markers
+    Effects.luau          Tracers, muzzle flash, bullet impacts
 ```
-
-**Easy first tweaks:** open `src/shared/Config.luau` or `src/shared/Weapons.luau`, change a number, save, and press Play again.
 
 ### How shooting stays fair
 The client aims and draws the tracer instantly (so it feels good), then sends the shot to the server.
-The server checks: Are you alive and out of the car? Is the round live? Do you have ammo? Are you firing
+The server checks: Are you alive and not driving? Is the round live? Do you have ammo? Are you firing
 faster than the gun allows? Did the shot start at your head? Is there a wall in the way? Is the target near
 where you said? Only then does it deal damage. See the top of `CombatService.luau`.
 
@@ -180,9 +202,10 @@ stylua src        # formats the code
 ---
 
 ## Next steps (ideas, not done yet)
-- Player-driven cars (one driver per team) instead of the scripted pull-up
+- Tune car handling and gun feel after playtests (all in `Config.luau` / `Weapons.luau`)
+- Minimap with teammates and your team's cars
+- Spectate a teammate after you die
+- Gun and engine sounds, arm animations that hold the gun
 - Save Elo with [ProfileStore](https://github.com/MadStudioRoblox/ProfileStore) (`DataService.luau` is ready for it)
 - Switch networking to [Blink](https://github.com/1Axen/blink) once the remotes settle
-- Gun sounds, muzzle flash, hit effects, arm animations that hold the gun
-- Spectate a teammate after you die
-- A real map
+- A real (hand-built) map

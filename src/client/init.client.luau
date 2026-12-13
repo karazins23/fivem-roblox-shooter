@@ -4,10 +4,12 @@
 
 local Hud = require(script.Hud)
 local CameraController = require(script.CameraController)
+local MovementController = require(script.MovementController)
+local VehicleController = require(script.VehicleController)
 local WeaponController = require(script.WeaponController)
-local RideController = require(script.RideController)
 
 Hud.init()
 CameraController.init()
+MovementController.init()
+VehicleController.init()
 WeaponController.init()
-RideController.init()

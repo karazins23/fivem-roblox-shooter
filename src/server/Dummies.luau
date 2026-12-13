@@ -1,7 +1,7 @@
 --[[
 	Dummies
 	Simple standing targets for testing alone. If a team has no real players at the
-	start of a round, the round fills that team with dummies at its drop point.
+	start of a round, the round fills that team with dummies at its garage.
 	Kill them all to win the round.
 ]]
 
@@ -68,23 +68,21 @@ local function makeDummy(
 	return model
 end
 
--- Spawn `count` dummies for a team, lined up just in front of its drop point.
--- `facing` is the direction the team drives in (towards the middle of the map).
+-- Spawn `count` dummies for a team, spread out in front of its garage.
+-- `garage` is the team's garage CFrame from Config (it faces out of the garage).
 function Dummies.spawn(
 	teamName: string,
 	color: Color3,
-	dropPoint: Vector3,
-	facing: Vector3,
+	garage: CFrame,
 	count: number,
 	maxHealth: number,
 	parent: Instance
 ): { Model }
 	local models = {}
-	local across = Vector3.new(-facing.Z, 0, facing.X) -- sideways from the facing direction
 	for i = 1, count do
-		local sideways = (i - (count + 1) / 2) * 6
-		local position = dropPoint + facing * 12 + across * sideways
-		local cframe = CFrame.lookAt(position, position + facing) -- face the middle, where enemies come from
+		local sideways = (i - (count + 1) / 2) * 14
+		local forward = -24 - (i % 2) * 8 -- staggered so they're not in a perfect line
+		local cframe = garage * CFrame.new(sideways, 0, forward)
 		local dummy = makeDummy(teamName .. " Dummy " .. i, teamName, color, cframe, maxHealth)
 		dummy.Parent = parent
 		table.insert(models, dummy)

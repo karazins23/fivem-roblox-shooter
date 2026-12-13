@@ -3,6 +3,8 @@
 	Shooting on the client.
 
 	Controls: Left mouse = shoot, Right mouse = aim, R = reload, 1 = Rifle, 2 = Pistol.
+	You can shoot on foot, or as a passenger in a car (not while driving).
+	Hip fire (not aiming) is less accurate, and holding the trigger "blooms" the spread.
 
 	How a shot works (over-the-shoulder aiming):
 	  1. Cast a ray from the camera through the crosshair to find what you are aiming at.
@@ -37,6 +39,7 @@ local reserve = 0
 local reloading = false
 local triggerHeld = false
 local nextFireTime = 0
+local bloom = 0 -- extra spread from firing continuously
 
 local function updateHud()
 	Hud.setAmmo(equipped, mag, reserve, reloading)
@@ -53,8 +56,12 @@ end
 
 local function canShoot(): boolean
 	local character, humanoid = getAliveCharacter()
-	if not character or not humanoid or humanoid.Sit then
+	if not character or not humanoid then
 		return false
+	end
+	local seat = humanoid.SeatPart
+	if seat and seat:IsA("VehicleSeat") then
+		return false -- drivers can't shoot
 	end
 	if not character:GetAttribute("InRound") or gameState:GetAttribute("Phase") ~= Config.Phase.Live then
 		return false
@@ -94,7 +101,13 @@ local function fire()
 
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { character, Effects.folder }
+	local ignore = { character, Effects.folder }
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local seat = humanoid and humanoid.SeatPart
+	if seat and seat.Parent then
+		table.insert(ignore, seat.Parent) -- don't shoot your own car
+	end
+	params.FilterDescendantsInstances = ignore
 
 	-- 1. What is under the crosshair?
 	local camera = workspace.CurrentCamera
@@ -105,16 +118,23 @@ local function fire()
 
 	-- 2. The real bullet, from the head towards the aim point.
 	local origin = head.Position
-	local spread = if CameraController.aiming then weapon.aimSpread else weapon.spread
-	local direction = applySpread((aimPoint - origin).Unit, spread)
+	local baseSpread = if CameraController.aiming then weapon.aimSpread else weapon.spread
+	local direction = applySpread((aimPoint - origin).Unit, baseSpread + bloom)
 	local result = workspace:Raycast(origin, direction * weapon.range, params)
 	local hitPosition = if result then result.Position else origin + direction * weapon.range
+	local hitModel = result and result.Instance:FindFirstAncestorOfClass("Model")
+	local hitPerson = hitModel ~= nil and hitModel:FindFirstChildOfClass("Humanoid") ~= nil
 
 	-- 3. Show it, then tell the server.
 	mag -= 1
 	nextFireTime = os.clock() + weapon.fireInterval
-	Effects.tracer(Effects.muzzlePosition(character, origin), hitPosition)
-	CameraController.recoil(if CameraController.aiming then 0.25 else 0.5)
+	bloom = math.min(bloom + weapon.bloom, weapon.maxBloom)
+	if not CameraController.aiming then
+		CameraController.faceCamera(0.6) -- hip fire: turn towards the crosshair
+	end
+	Effects.shot(character, origin, hitPosition, hitPerson, result ~= nil)
+	local kick = if CameraController.aiming then weapon.recoil * 0.6 else weapon.recoil
+	CameraController.recoil(kick, random:NextNumber(-0.3, 0.3) * kick)
 	updateHud()
 
 	Remotes.Fire:FireServer(equipped, origin, direction, result and result.Instance, result and hitPosition)
@@ -157,7 +177,11 @@ function WeaponController.init()
 	end)
 
 	-- Automatic guns keep firing while the button is held.
-	RunService.Heartbeat:Connect(function()
+	RunService.Heartbeat:Connect(function(dt)
+		-- spread recovers when you stop shooting
+		if os.clock() > nextFireTime + 0.05 then
+			bloom = math.max(0, bloom - dt * 6)
+		end
 		if triggerHeld and Weapons[equipped].automatic and os.clock() >= nextFireTime and canShoot() then
 			fire()
 		end
@@ -176,8 +200,8 @@ function WeaponController.init()
 		Hud.hitmarker(headshot, killed)
 	end)
 
-	Remotes.ShotFx.OnClientEvent:Connect(function(shooterCharacter, origin, endPoint)
-		Effects.tracer(Effects.muzzlePosition(shooterCharacter, origin), endPoint)
+	Remotes.ShotFx.OnClientEvent:Connect(function(shooterCharacter, origin, endPoint, didHit)
+		Effects.shot(shooterCharacter, origin, endPoint, false, didHit)
 	end)
 
 	Remotes.KillFeed.OnClientEvent:Connect(function(killer, victim, weaponName, headshot)

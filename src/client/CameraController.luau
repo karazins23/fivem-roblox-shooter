@@ -1,13 +1,14 @@
 --[[
 	CameraController
-	Over-the-shoulder third-person camera.
+	Free third-person camera in the style of open-world crime games.
 
-	- The mouse is locked to the centre of the screen and turns the camera.
-	- Your character always faces where the camera looks (like shift-lock).
-	- The camera sits over your right shoulder (Humanoid.CameraOffset).
-	- Hold right mouse to aim: zoom in a little and tighten spread.
-	- Hold Left Alt to free the mouse (to click on things).
-	When you are sitting in a car or dead, the normal Roblox camera takes over.
+	- Moving the mouse always orbits the camera around you (the cursor is hidden).
+	- Walking: your character turns to face the way it moves, NOT locked to the camera.
+	- Hold right mouse to aim: the camera moves over your right shoulder, zooms in a
+	  little, and your character turns to face where you aim.
+	- Shooting without aiming (hip fire) briefly turns you towards the crosshair.
+	- In a car the camera pulls further back.
+	- Hold Left Alt to free the mouse cursor.
 ]]
 
 local Players = game:GetService("Players")
@@ -19,80 +20,88 @@ local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
 local player = Players.LocalPlayer
 
 local CameraController = {}
-CameraController.aiming = false
-CameraController.active = false
+CameraController.aiming = false -- right mouse held (and allowed to aim)
+CameraController.active = false -- camera is controlling the mouse (alive, Alt not held)
 
-local function getCharacterParts(): (Humanoid?, BasePart?)
-	local character = player.Character
-	if not character then
-		return nil, nil
+local rightMouseHeld = false
+local faceCameraUntil = 0
+local currentDistance = 0
+
+local function setDistance(distance: number)
+	if currentDistance ~= distance then
+		currentDistance = distance
+		player.CameraMinZoomDistance = distance
+		player.CameraMaxZoomDistance = distance
 	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	return humanoid, root
+end
+
+-- Turn the character towards the camera for a moment (used by hip fire).
+function CameraController.faceCamera(seconds: number)
+	faceCameraUntil = math.max(faceCameraUntil, os.clock() + seconds)
 end
 
 local function update(dt: number)
 	local camera = workspace.CurrentCamera
-	local humanoid, root = getCharacterParts()
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local alive = humanoid ~= nil and root ~= nil and humanoid.Health > 0
 	local freeMouse = UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt)
-	local active = humanoid ~= nil and root ~= nil and humanoid.Health > 0 and not humanoid.Sit
-	CameraController.active = active and not freeMouse
+	local seat = humanoid and humanoid.SeatPart
+	local driving = seat ~= nil and seat:IsA("VehicleSeat")
 
-	local blend = math.clamp(dt * 12, 0, 1)
-	if active and humanoid and root then
-		humanoid.AutoRotate = false
-		if freeMouse then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-			UserInputService.MouseIconEnabled = true
-		else
-			-- This runs right after Roblox's camera script, so our lock wins.
-			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-			UserInputService.MouseIconEnabled = false
-		end
+	CameraController.active = alive and not freeMouse
+	CameraController.aiming = rightMouseHeld and CameraController.active and not driving
 
-		-- Turn the character to face the same way as the camera (only left/right).
-		local look = camera.CFrame.LookVector
-		local flat = Vector3.new(look.X, 0, look.Z)
-		if flat.Magnitude > 0.01 then
-			root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
-		end
-
-		local aiming = CameraController.aiming and not freeMouse
-		local targetOffset = if aiming then Config.AIM_SHOULDER_OFFSET else Config.SHOULDER_OFFSET
-		local targetFov = if aiming then Config.AIM_FOV else Config.FOV
-		humanoid.CameraOffset = humanoid.CameraOffset:Lerp(targetOffset, blend)
-		camera.FieldOfView += (targetFov - camera.FieldOfView) * blend
+	if CameraController.active then
+		-- This runs right after Roblox's camera script each frame, so our mouse lock wins.
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseIconEnabled = false
 	else
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
-		if humanoid then
-			humanoid.AutoRotate = true
-			humanoid.CameraOffset = humanoid.CameraOffset:Lerp(Vector3.zero, blend)
-		end
-		camera.FieldOfView += (Config.FOV - camera.FieldOfView) * blend
 	end
+
+	setDistance(if seat then Config.CAR_CAMERA_DISTANCE else Config.CAMERA_DISTANCE)
+
+	local blend = math.clamp(dt * 12, 0, 1)
+	local aiming = CameraController.aiming
+	if humanoid and root and alive then
+		local faceCamera = (aiming or os.clock() < faceCameraUntil) and not seat
+		humanoid.AutoRotate = not faceCamera
+		if faceCamera then
+			local look = camera.CFrame.LookVector
+			local flat = Vector3.new(look.X, 0, look.Z)
+			if flat.Magnitude > 0.01 then
+				root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
+			end
+		end
+		local targetOffset = if aiming and not seat then Config.AIM_SHOULDER_OFFSET else Vector3.zero
+		humanoid.CameraOffset = humanoid.CameraOffset:Lerp(targetOffset, blend)
+	end
+	local targetFov = if aiming then Config.AIM_FOV else Config.FOV
+	camera.FieldOfView += (targetFov - camera.FieldOfView) * blend
 end
 
 function CameraController.init()
-	RunService:BindToRenderStep("ShoulderCamera", Enum.RenderPriority.Camera.Value + 1, update)
+	RunService:BindToRenderStep("ThirdPersonCamera", Enum.RenderPriority.Camera.Value + 1, update)
 
 	UserInputService.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then
-			CameraController.aiming = true
+			rightMouseHeld = true
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then
-			CameraController.aiming = false
+			rightMouseHeld = false
 		end
 	end)
 end
 
--- A small upward kick after each shot.
-function CameraController.recoil(degrees: number)
+-- Kick the camera after a shot: mostly up, a little left or right.
+function CameraController.recoil(upDegrees: number, sideDegrees: number)
 	local camera = workspace.CurrentCamera
-	camera.CFrame *= CFrame.Angles(math.rad(degrees), 0, 0)
+	camera.CFrame *= CFrame.Angles(math.rad(upDegrees), math.rad(sideDegrees), 0)
 end
 
 return CameraController
