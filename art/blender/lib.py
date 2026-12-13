@@ -2,8 +2,13 @@
 Shared helpers for the procedural Blender models.
 
 Conventions (these matter for the game, see README "Models made in Blender"):
-  * 1 Blender unit = 1 Roblox stud. Ground is z = 0. The FRONT of a model points to +Y
-    in Blender, which becomes Roblox's forward (-Z) after export.
+  * 1 Blender unit = 1 Roblox stud. Ground is z = 0. The build scripts make the FRONT of
+    a model point to +Y. export_glb turns the model round before it writes the file, so
+    the front faces glTF's forward (+Z), which Studio's importer turns into Roblox's
+    forward (-Z). (Without the turn every car came out backwards.)
+  * Invisible marker parts (<Piece>_Marker) tell the game where things are: Front_Marker
+    is the front of a model, Grip_Marker and Muzzle_Marker are where a gun is held and
+    where its bullets come out.
   * Every exported object is named  <Piece>_<Material>[_<RRGGBB>]
     for example Body_Paint, DoorFL_Chrome, Facade_Brick_8E4B3A.
     The game reads the <Material> word and gives the MeshPart that Roblox material
@@ -50,6 +55,11 @@ MATERIALS = {
     "Leaves": ((0.12, 0.25, 0.07), 0.8, 0.0, {"noise": 0.25}),
     "Bark": ((0.16, 0.11, 0.07), 0.95, 0.0, {"noise": 0.2}),
     "Pavement": ((0.45, 0.45, 0.44), 0.9, 0.0, {"noise": 0.1}),
+    "Rubber": ((0.02, 0.02, 0.022), 0.8, 0.0, {}),
+    "Plastic": ((0.6, 0.6, 0.6), 0.45, 0.0, {}),
+    "Grass": ((0.08, 0.2, 0.05), 0.9, 0.0, {"noise": 0.2}),
+    "Water": ((0.05, 0.12, 0.14), 0.02, 0.0, {"alpha": 0.7}),
+    "Marker": ((1.0, 0.0, 1.0), 0.5, 0.0, {}),
 }
 
 
@@ -202,6 +212,11 @@ def box(piece, mat, size, loc, rot=(0, 0, 0), bevel=0.0, segments=2, hex_color=N
     return _new_object(bm, piece, mat, hex_color, 30 if bevel > 0 else None)
 
 
+def marker(piece, loc):
+    """A small invisible helper part, e.g. marker("Front", (0, 20, 1)) -> Front_Marker."""
+    return box(piece, "Marker", (0.2, 0.2, 0.2), loc)
+
+
 def cylinder(piece, mat, radius, depth, loc, rot=(0, 0, 0), verts=24, hex_color=None, radius2=None):
     """Cylinder along local Z. rot=(0,90,0) points it along X."""
     bm = bmesh.new()
@@ -282,6 +297,7 @@ def text(piece, mat, string, size, loc, rot=(90, 0, 0), depth=0.15, hex_color=No
     curve = bpy.data.curves.new(piece, "FONT")
     curve.body = string
     curve.size = size
+    curve.resolution_u = 3  # few points per letter curve (the default makes thousands of triangles)
     curve.extrude = depth / 2
     curve.align_x = align
     curve.align_y = "CENTER"
@@ -370,6 +386,24 @@ def boolean(target, cutter, operation="DIFFERENCE", keep_cutter=False):
         bpy.data.objects.remove(cutter)
 
 
+def lumpy(obj, voxel=0.35, amount=0.25, scale=1.2, seed=0):
+    """Remesh into even little faces and push them in and out with noise, like a bush."""
+    from mathutils import noise
+
+    mod = obj.modifiers.new("remesh", "REMESH")
+    mod.mode = "VOXEL"
+    mod.voxel_size = voxel
+    apply_modifiers(obj)
+    offset = Vector((seed * 5.1, seed * 2.3, seed * 7.7))
+    mesh = obj.data
+    normals = [v.normal.copy() for v in mesh.vertices]
+    for v, n in zip(mesh.vertices, normals):
+        v.co += n * amount * noise.noise(v.co * scale + offset)
+    mesh.update()
+    set_smooth(obj, 80)
+    return obj
+
+
 def bevel(obj, width, segments=3, angle=35, harden=True):
     mod = obj.modifiers.new("bevel", "BEVEL")
     mod.width = width
@@ -426,8 +460,46 @@ def mirror_x(obj):
 TRI_LIMIT = 20000  # Roblox MeshPart limit
 
 
+def _material_key(mat):
+    """("Plaster", "D9C7A8") from a material made by material(); None if it isn't one."""
+    name = mat.name.split(".")[0] if mat else ""
+    key, _, hex_color = name.partition("_")
+    return (key, hex_color) if key in MATERIALS else None
+
+
+def _split_by_material(obj):
+    """Booleans copy the cutter's material onto the faces they cut (the inside of a window
+    recess, a door gap, a wheel well). Move those faces into their own object, so every
+    exported object has exactly one material: Studio's importer would otherwise split the
+    mesh itself and give the second half a name the game doesn't understand."""
+    used = sorted({poly.material_index for poly in obj.data.polygons})
+    if len(obj.data.materials) <= 1 or used == [0]:
+        return
+    for index in used:
+        if index == 0:
+            continue
+        key = _material_key(obj.data.materials[index])
+        if key is None:
+            continue
+        part = copy_object(obj)
+        part["mat"], part["hex"] = key
+        for mesh, keep in ((part.data, index), (obj.data, None)):
+            bm = bmesh.new()
+            bm.from_mesh(mesh)
+            if keep is None:
+                doomed = [f for f in bm.faces if f.material_index == index]
+            else:
+                doomed = [f for f in bm.faces if f.material_index != keep]
+            bmesh.ops.delete(bm, geom=doomed, context="FACES")
+            bm.to_mesh(mesh)
+            bm.free()
+
+
 def finish(asset_name):
     """Join objects that share piece+material+colour. Returns the final objects."""
+    for obj in list(bpy.context.scene.objects):
+        if obj.type == "MESH" and "piece" in obj:
+            _split_by_material(obj)
     groups = {}
     for obj in list(bpy.context.scene.objects):
         if obj.type != "MESH" or "piece" not in obj:
@@ -445,6 +517,12 @@ def finish(asset_name):
         obj = objs[0]
         obj.name = name
         obj.data.name = name
+        # exactly one material per object (see _split_by_material)
+        obj.data.materials.clear()
+        obj.data.materials.append(material(obj["mat"], obj["hex"] or None))
+        for poly in obj.data.polygons:
+            poly.material_index = 0
+        obj.hide_render = obj["mat"] == "Marker"
         bm = bmesh.new()
         bm.from_mesh(obj.data)
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
@@ -469,21 +547,35 @@ def finish(asset_name):
     return final, report
 
 
-def export_glb(path):
+def export_glb(path, name):
+    """Write the scene as a .glb. The model is turned round (front from +Y to -Y) for the
+    file only, and the glTF scene is named after the model, so Studio names it right."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    bpy.ops.export_scene.gltf(
-        filepath=path,
-        export_format="GLB",
-        use_selection=False,
-        export_apply=True,
-        export_yup=True,
-        export_texcoords=False,
-        export_normals=True,
-        export_materials="EXPORT",
-        export_extras=False,
-        export_cameras=False,
-        export_lights=False,
-    )
+    scene = bpy.context.scene
+    old_name = scene.name
+    scene.name = name
+    turn = Matrix.Rotation(math.pi, 4, "Z")
+    meshes = {o.data for o in scene.objects if o.type == "MESH"}
+    for mesh in meshes:  # objects sit at the origin, so turning the mesh turns the model
+        mesh.transform(turn)
+    try:
+        bpy.ops.export_scene.gltf(
+            filepath=path,
+            export_format="GLB",
+            use_selection=False,
+            export_apply=True,
+            export_yup=True,
+            export_texcoords=False,
+            export_normals=True,
+            export_materials="EXPORT",
+            export_extras=False,
+            export_cameras=False,
+            export_lights=False,
+        )
+    finally:
+        for mesh in meshes:
+            mesh.transform(turn.inverted())
+        scene.name = old_name
 
 
 def bounds(objs):

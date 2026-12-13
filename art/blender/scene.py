@@ -56,6 +56,15 @@ def main():
     place(props.barrier, (8, road_y - 14, 0), 25)
     place(lambda: props.tree(seed=3), (-2, 6, 0.5))
     place(lambda: props.tree(seed=11, tall=True), (48, 8, 0.5))
+    place(props.dumpster, (-44, 24, 0.5), 180)
+    for x, y in ((-37.5, 25.5), (-35.2, 24.8)):
+        place(props.barrel, (x, y, 0.5), paint="B4231E")
+    place(props.bench, (14, 9, 0.5), 180)
+    place(props.trash_bin, (19.5, 9, 0.5))
+    place(props.crate, (-20, road_y - 17, 0))
+    place(lambda: props.crate(4.0), (-15.5, road_y - 16, 0), 20)
+    for x in (1.5, 14.5):
+        place(props.cone, (x, road_y - 14 + (x - 8) * 0.47, 0))
     # leftover "piece" objects (the sidewalk) need finishing too
     for o in lib.finish("scene")[0]:
         del o["piece"]

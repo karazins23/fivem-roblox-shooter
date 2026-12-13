@@ -21,6 +21,7 @@ import car  # noqa: E402
 import lib  # noqa: E402
 import props  # noqa: E402
 import render  # noqa: E402
+import weapons  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXPORTS = os.path.join(ROOT, "art", "exports")
@@ -30,14 +31,25 @@ PREVIEWS = os.path.join(ROOT, "art", "previews")
 ASSETS = {
     "TeamCar": ("Car", lambda: car.build("suv"), (1.0, 1.25, 0.45)),
     "Sedan": ("Car", lambda: car.build("sedan"), (1.0, 1.25, 0.45)),
-    "Storefronts": ("Buildings", buildings.storefronts, (1.0, -1.1, 0.5)),
-    "CornerShop": ("Buildings", buildings.corner_shop, (1.0, -1.1, 0.5)),
-    "Apartments": ("Buildings", buildings.apartments, (1.0, -1.1, 0.6)),
-    "OfficeTower": ("Buildings", buildings.office_tower, (1.0, -1.1, 0.6)),
+    "Storefronts": ("Buildings", buildings.storefronts, (0.9, 1.2, 0.35)),
+    "CornerShop": ("Buildings", buildings.corner_shop, (0.9, 1.2, 0.35)),
+    "Apartments": ("Buildings", buildings.apartments, (1.0, 1.1, 0.5)),
+    "OfficeTower": ("Buildings", buildings.office_tower, (1.0, 1.1, 0.45)),
     "StreetLight": ("StreetLights", props.street_light, (1.0, 1.4, 0.35)),
     "Barrier": ("Barriers", props.barrier, (0.8, -1.2, 0.5)),
     "TreeOak": ("Trees", lambda: props.tree(seed=3), (1.0, -1.2, 0.3)),
     "TreePlane": ("Trees", lambda: props.tree(seed=11, tall=True), (1.0, -1.2, 0.3)),
+    "Crate": ("Props", props.crate, (1.0, -0.8, 0.6)),
+    "Container": ("Props", props.container, (1.0, 0.9, 0.5)),
+    "Dumpster": ("Props", props.dumpster, (0.9, 1.2, 0.55)),
+    "Barrel": ("Props", props.barrel, (1.0, -0.6, 0.5)),
+    "Bench": ("Props", props.bench, (0.8, 1.2, 0.5)),
+    "TrashBin": ("Props", props.trash_bin, (0.6, 1.2, 0.5)),
+    "Cone": ("Props", props.cone, (1.0, -0.8, 0.45)),
+    "Hedge": ("Props", props.hedge, (0.7, -1.2, 0.5)),
+    "Fountain": ("Props", props.fountain, (1.0, -1.1, 0.6)),
+    "Rifle": ("Weapons", weapons.rifle, (1.0, 0.3, 0.35)),
+    "Pistol": ("Weapons", weapons.pistol, (1.0, 0.3, 0.35)),
 }
 
 
@@ -52,8 +64,12 @@ def main(argv):
         build()
         objs, report = lib.finish(name)
         lo, hi = lib.bounds(objs)
+        if category == "Weapons":  # stand it on the preview floor (the game uses the markers)
+            for obj in objs:
+                obj.data.transform(lib.Matrix.Translation((0, 0, 0.02 - lo.z)))
+            lo, hi = lib.bounds(objs)
         path = os.path.join(EXPORTS, category, name + ".glb")
-        lib.export_glb(path)
+        lib.export_glb(path, name)
         total = sum(t for _, t in report)
         biggest = max(report, key=lambda r: r[1])
         summary.append(
