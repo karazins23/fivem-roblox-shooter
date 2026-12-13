@@ -1,0 +1,11 @@
+# Built place files (make them with `rojo build`)
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+!assets/**/*.rbxm
+sourcemap.json
+Packages/
+ServerPackages/
+.DS_Store
+roblox.yml
