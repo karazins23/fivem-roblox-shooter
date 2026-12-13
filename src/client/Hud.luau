@@ -187,13 +187,19 @@ function Hud.init()
 
 		-- Car speed and damage, or the "get in" prompt.
 		local car, isDriver = VehicleController.getCurrentCar()
-		if car and car.PrimaryPart then
+		local busy = character ~= nil
+			and (character:GetAttribute("BusyUntil") or 0) > workspace:GetServerTimeNow()
+		if busy then
+			carLabel.Text = ""
+			promptLabel.Text = "" -- climbing in or out
+		elseif car and car.PrimaryPart then
 			local speed = car.PrimaryPart.AssemblyLinearVelocity.Magnitude -- studs/s is about km/h
 			local health = (car:GetAttribute("Health") or 0) / Config.Car.maxHealth
 			local status = if car:GetAttribute("Broken")
 				then "BROKEN DOWN"
 				else string.format("CAR %d%%", math.ceil(health * 100))
-			carLabel.Text = string.format("%d KM/H    %s", math.floor(speed), status)
+			local gear = if isDriver then string.format("    GEAR %d", VehicleController.getGear(car)) else ""
+			carLabel.Text = string.format("%d KM/H%s    %s", math.floor(speed), gear, status)
 			promptLabel.Text = if isDriver
 				then "[F] Get out    [Space] Handbrake"
 				else "[F] Get out    You can shoot from here"

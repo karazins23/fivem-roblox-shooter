@@ -49,6 +49,11 @@ Config.Teams = {
 	},
 }
 
+-- Getting in and out of cars (seconds) ---------------------------------------------------
+Config.ENTER_CAR_TIME = 1.0 -- door opens, you climb in
+Config.EXIT_CAR_TIME = 0.8 -- door opens, you climb out
+Config.EXIT_SHOOT_DELAY = 0.4 -- extra time after getting out before you can shoot
+
 -- Camera -------------------------------------------------------------------------------
 Config.CAMERA_DISTANCE = 11 -- on foot
 Config.CAR_CAMERA_DISTANCE = 22 -- in a car
@@ -57,18 +62,31 @@ Config.FOV = 70
 Config.AIM_FOV = 50
 
 -- Cars ---------------------------------------------------------------------------------
--- Arcade handling in the style of open-world crime games: grippy, fast, slides when
--- you pull the handbrake (Space). Speeds are in studs per second (1 stud is about 0.28 m).
+-- Handling in the style of open-world crime games: grippy, builds speed through gears,
+-- slides when you pull the handbrake (Space). Speeds are in studs per second (1 stud is about 0.28 m).
 Config.Car = {
 	maxHealth = 600, -- bullets wear this down; at 0 the car breaks down
 	bulletDamageMultiplier = 0.6, -- cars take this much of a gun's damage
 
-	maxSpeed = 120, -- about 120 km/h
-	reverseSpeed = 35,
-	acceleration = 55,
-	reverseAcceleration = 30,
-	brakeDeceleration = 130,
-	coastDrag = 0.35, -- how fast you slow down with no throttle (fraction of speed per second)
+	maxSpeed = 125, -- about 125 km/h
+	reverseSpeed = 30,
+	-- Engine: the car accelerates through gears. Each gear has a top speed (as a fraction
+	-- of maxSpeed) and how hard it pulls. Low gears pull hard, high gears pull gently, and
+	-- there is a short pause with no power while changing gear, like a real car.
+	acceleration = 34, -- how hard 1st gear pulls (studs/s per second)
+	gears = {
+		{ topSpeed = 0.22, pull = 1.0 },
+		{ topSpeed = 0.40, pull = 0.78 },
+		{ topSpeed = 0.60, pull = 0.6 },
+		{ topSpeed = 0.80, pull = 0.46 },
+		{ topSpeed = 1.00, pull = 0.36 },
+	},
+	shiftTime = 0.28, -- seconds with no power while changing gear
+	throttleResponse = 3.5, -- how fast the gas pedal goes from 0 to full (per second)
+	airDrag = 0.00045, -- slows you more the faster you go (speed squared)
+	reverseAcceleration = 18,
+	brakeDeceleration = 95,
+	coastDrag = 0.25, -- engine braking with no throttle (fraction of speed per second)
 	handbrakeDeceleration = 25,
 
 	turnRate = 2.1, -- radians per second at low speed

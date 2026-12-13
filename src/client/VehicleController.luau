@@ -65,6 +65,10 @@ function VehicleController.getNearbyCar(): Model?
 	return best
 end
 
+function VehicleController.getGear(car: Model): number
+	return CarPhysics.getGear(car)
+end
+
 local function onJumpKey(_, inputState: Enum.UserInputState)
 	-- Space in a car = handbrake (and never "jump out")
 	handbrake = inputState == Enum.UserInputState.Begin or inputState == Enum.UserInputState.Change
