@@ -9,14 +9,22 @@
 	  assets/Models/Buildings/  building models. Each building spot in the city picks one
 	                             and scales it to fit the spot.
 	  assets/Models/Trees/      tree models for the parks.
-	If a folder is empty, the game keeps using the greybox version.
+	  assets/Models/StreetLights/, Barriers/   one street light, one road barrier.
+	  assets/Models/Weapons/    Rifle and Pistol, held in the hand (see GunModels).
+	  assets/Models/Props/      found by name: Crate, Container, Dumpster, Barrel, Bench,
+	                             TrashBin, Cone, Hedge, Fountain (see MapBuilder).
+	If a folder (or a prop) is missing, the game keeps using the greybox version.
 
 	Safety: free models sometimes hide scripts (viruses, backdoors). Every model is
 	cleaned when it is used: all scripts, seats, humanoids, sounds, prompts and click
 	detectors inside it are deleted. Still check models before you add them (see README).
 
+	Which way a model faces is worked out from its parts, so it doesn't matter which way
+	the importer turned it: headlights (..._Light) are the front of a car and taillights
+	(..._TailLight) the back; a part called Front_Marker marks the front of anything else.
+
 	Optional attributes you can set on a model (Properties window -> Attributes -> +):
-	  TurnAround (boolean)  the car drives backwards? tick this to flip it 180 degrees
+	  TurnAround (boolean)  still facing the wrong way? tick this to flip it 180 degrees
 	  ScaleMultiplier (number)  make it bigger (>1) or smaller (<1) than the automatic size
 ]]
 
@@ -80,6 +88,18 @@ local LOOKS: { [string]: Look } = {
 	Leaves = { material = "LeafyGrass", color = Color3.fromRGB(70, 110, 45) },
 	Bark = { material = "Wood", color = Color3.fromRGB(90, 65, 45) },
 	Pavement = { material = "Pavement", color = Color3.fromRGB(115, 115, 112) },
+	Rubber = { material = "Rubber", color = Color3.fromRGB(30, 30, 32) },
+	Plastic = { material = "SmoothPlastic", color = Color3.fromRGB(200, 200, 200) },
+	Grass = { material = "Grass", color = Color3.fromRGB(70, 110, 50) },
+	Water = {
+		material = "Glass",
+		color = Color3.fromRGB(60, 110, 130),
+		reflectance = 0.3,
+		transparency = 0.35,
+	},
+	-- invisible helper parts (Front_Marker, Grip_Marker, Muzzle_Marker) that tell the game
+	-- where the front of a model is, or where a hand holds a gun
+	Marker = { material = "SmoothPlastic", color = Color3.fromRGB(255, 0, 255), transparency = 1 },
 }
 
 local function enumMaterial(name: string): Enum.Material
@@ -89,18 +109,26 @@ local function enumMaterial(name: string): Enum.Material
 	return if ok and material then material else Enum.Material.SmoothPlastic
 end
 
--- "Facade_Brick_8E4B3A" -> "Brick", Color3 (or nil when the name has no colour)
+-- "Facade_Brick_8E4B3A" -> "Brick", Color3 (or nil when the name has no colour).
+-- Studio's importer sometimes splits a mesh in two and adds a number to the second name
+-- ("Body_Paint2", "Facade_Brick_8E4B3A2"), so a number on the end is ignored.
 local function parseName(name: string): (string?, Color3?)
 	local parts = string.split(name, "_")
 	if #parts < 2 then
 		return nil, nil
 	end
 	local last = parts[#parts]
-	if #parts >= 3 and #last == 6 and string.match(last, "^%x+$") then
-		local ok, color = pcall(Color3.fromHex, last)
+	local hex = #parts >= 3 and string.match(last, "^(%x%x%x%x%x%x)%d*$")
+	if hex then
+		local ok, color = pcall(Color3.fromHex, hex)
 		return parts[#parts - 1], if ok then color else nil
 	end
-	return last, nil
+	return (string.gsub(last, "%d+$", "")), nil
+end
+
+-- The first word of a part name ("DoorFL_Paint" -> "DoorFL").
+local function pieceName(name: string): string
+	return string.split(name, "_")[1]
 end
 
 -- Give every part named <Piece>_<Material>[_<RRGGBB>] its Roblox material and colour.
@@ -127,6 +155,12 @@ function ModelLibrary.applyLooks(model: Instance)
 				part.Reflectance = look.reflectance or 0
 				part.Transparency = look.transparency or 0
 				part.CastShadow = look.material ~= "Neon" and look.material ~= "Glass"
+				if word == "Marker" then
+					part.CastShadow = false
+					part.CanCollide = false
+					part.CanQuery = false
+					part.CanTouch = false
+				end
 			end
 		end
 	end
@@ -187,8 +221,59 @@ function ModelLibrary.cleanCopy(template: Model, anchored: boolean): Model
 	return copy
 end
 
+local function average(points: { Vector3 }): Vector3
+	local sum = Vector3.zero
+	for _, point in points do
+		sum += point
+	end
+	return sum / #points
+end
+
+-- Which way the model faces (a flat unit vector in world space), or nil if it can't tell.
+--   Front_Marker part          -> from the middle of the model towards the marker
+--   ..._Light and ..._TailLight -> from the taillights towards the headlights (cars)
+--   Muzzle_.. and Grip_.. parts -> from the grip towards the muzzle (guns)
+function ModelLibrary.frontDirection(model: Model): Vector3?
+	local marker: Vector3? = nil
+	local heads, tails, muzzles, grips = {}, {}, {}, {}
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			local word = parseName(part.Name)
+			local piece = pieceName(part.Name)
+			if piece == "Front" and word == "Marker" then
+				marker = part.Position
+			elseif word == "Light" then
+				table.insert(heads, part.Position)
+			elseif word == "TailLight" then
+				table.insert(tails, part.Position)
+			elseif piece == "Muzzle" then
+				table.insert(muzzles, part.Position)
+			elseif piece == "Grip" then
+				table.insert(grips, part.Position)
+			end
+		end
+	end
+	local from, to
+	if marker then
+		from, to = (model:GetBoundingBox()).Position, marker
+	elseif #heads > 0 and #tails > 0 then
+		from, to = average(tails), average(heads)
+	elseif #muzzles > 0 and #grips > 0 then
+		from, to = average(grips), average(muzzles)
+	else
+		return nil
+	end
+	local direction = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+	if direction.Magnitude < 0.01 then
+		return nil
+	end
+	return direction.Unit
+end
+
 -- Rotate, scale and move `model` so that, in the space of `frame`:
---   - its longest side runs front-to-back (along Z) if `alignLongSideToZ`,
+--   - its front faces forward (-Z, the way the frame looks) if the model says where its
+--     front is (see frontDirection); otherwise its longest side runs front-to-back
+--     (along Z) if `alignLongSideToZ`,
 --   - it fits inside `fitSize` (X and Z, keeping its proportions),
 --   - it is centred on the frame and its bottom sits at the frame's origin (the ground).
 function ModelLibrary.fitTo(
@@ -200,13 +285,22 @@ function ModelLibrary.fitTo(
 )
 	model:PivotTo(CFrame.identity)
 	local _, size = model:GetBoundingBox()
-	local rotation = CFrame.identity
-	if alignLongSideToZ and size.X > size.Z then
-		rotation = CFrame.Angles(0, math.pi / 2, 0)
-		size = Vector3.new(size.Z, size.Y, size.X)
+	local yaw = 0
+	local front = ModelLibrary.frontDirection(model)
+	if front then
+		-- turn so the front points along -Z, in quarter turns (models are built square on)
+		-- (front is (sin a, 0, cos a); turning by pi - a about Y takes it to (0, 0, -1))
+		local quarter = math.pi / 2
+		yaw = math.pi - math.round(math.atan2(front.X, front.Z) / quarter) * quarter
+	elseif alignLongSideToZ and size.X > size.Z then
+		yaw = math.pi / 2
 	end
 	if template:GetAttribute("TurnAround") then
-		rotation *= CFrame.Angles(0, math.pi, 0)
+		yaw += math.pi
+	end
+	local rotation = CFrame.Angles(0, yaw, 0)
+	if math.abs(math.sin(yaw)) > 0.5 then -- a quarter turn swaps width and length
+		size = Vector3.new(size.Z, size.Y, size.X)
 	end
 
 	local scale = math.min(fitSize.X / math.max(size.X, 0.01), fitSize.Z / math.max(size.Z, 0.01))

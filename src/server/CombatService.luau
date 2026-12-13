@@ -19,6 +19,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local WeaponsModule = require(ReplicatedStorage.Shared.Weapons)
 local GameState = require(script.Parent.GameState)
+local GunModels = require(script.Parent.GunModels)
 local RankedService = require(script.Parent.RankedService)
 local VehicleService = require(script.Parent.VehicleService)
 
@@ -99,6 +100,8 @@ local function attachGunModel(character: Model, weaponName: string)
 	weld.C0 = CFrame.new(0, -hand.Size.Y / 2, -weapon.gunSize.Z / 2 + 0.3)
 	weld.Parent = gun
 	gun.Parent = character
+	-- a real 3D gun from assets/Models/Weapons, if there is one (the block gun turns invisible)
+	GunModels.attach(character, hand, gun, weld, weaponName)
 end
 
 -- Give the player full ammo and their default gun. Called when they spawn each round.

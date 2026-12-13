@@ -246,17 +246,30 @@ def build(style="suv"):
         z = 2.15 + i * (grille_top - 2.2) / 3.5
         lib.box("Body", "Chrome", (3.1, 0.05, 0.05), (0, 8.2, z))
     for sx in (-1, 1):
-        # slim headlights in the corners and a light bar across the nose
-        lib.box("Body", "Light", (1.3, 0.1, 0.24), (sx * 2.45, 8.1, lamp_z + 0.04), bevel=0.04)
+        # headlights: a black housing with a chrome projector, its lens and an LED strip
+        lib.box("Body", "Trim", (1.45, 0.1, 0.36), (sx * 2.45, 8.08, lamp_z + 0.04), bevel=0.05)
+        lib.cylinder("Body", "Chrome", 0.14, 0.08, (sx * 2.12, 8.13, lamp_z + 0.03), (90, 0, 0), verts=16)
+        lib.cylinder("Body", "Light", 0.095, 0.05, (sx * 2.12, 8.17, lamp_z + 0.03), (90, 0, 0), verts=16)
+        lib.box("Body", "Light", (0.66, 0.05, 0.07), (sx * 2.72, 8.14, lamp_z + 0.16))
+        lib.box("Body", "Light", (0.07, 0.05, 0.24), (sx * 3.06, 8.14, lamp_z + 0.06))
         lib.box("Body", "Indicator", (0.4, 0.12, 0.12), (sx * 2.95, 8.06, lamp_z - 0.28), bevel=0.03)
-        lib.box("Body", "Light", (0.8, 0.08, 0.1), (sx * 2.4, 8.2, 1.62))  # fog / DRL in the bumper
-        # tail lights wrap the rear corners
+        # round fog lamps in the bumper with chrome rings
+        lib.cylinder("Body", "Chrome", 0.2, 0.06, (sx * 2.45, 8.2, 1.62), (90, 0, 0), verts=16)
+        lib.cylinder("Body", "Light", 0.15, 0.06, (sx * 2.45, 8.23, 1.62), (90, 0, 0), verts=16)
+        # tail lights wrap the rear corners, with an amber indicator and a white reversing light
         tail_z = belt - 0.25 if style == "suv" else 3.6
         tail_y = -8.09 if style == "suv" else -8.04
         lib.box("Body", "TailLight", (1.6, 0.14, 0.32), (sx * 2.4, tail_y, tail_z), bevel=0.05)
         lib.box("Body", "TailLight", (0.12, 0.6, 0.32), (sx * 3.42, tail_y + 0.35, tail_z), bevel=0.04)
-        lib.cylinder("Body", "Chrome", 0.14, 0.3, (sx * 2.0, -8.05, 0.95), (90, 0, 0), verts=12)
+        lib.box("Body", "Indicator", (0.42, 0.05, 0.12), (sx * 1.95, tail_y - 0.07, tail_z - 0.06))
+        lib.box("Body", "Plastic", (0.34, 0.05, 0.12), (sx * 2.85, tail_y - 0.07, tail_z - 0.06), hex_color="F4F4F0")
+        lib.box("Body", "TailLight", (0.5, 0.05, 0.12), (sx * 2.9, -8.22, 1.62))  # bumper reflectors
+        # twin exhaust tips
+        for ex in (1.95, 2.35):
+            lib.cylinder("Body", "Chrome", 0.14, 0.3, (sx * ex, -8.05, 0.95), (90, 0, 0), verts=14)
+            lib.cylinder("Body", "Trim", 0.1, 0.04, (sx * ex, -8.21, 0.95), (90, 0, 0), verts=12)
     lib.box("Body", "TailLight", (1.6, 0.1, 0.08), (0, -8.12 if style == "suv" else -8.06, (belt - 0.25) if style == "suv" else 3.6))
+    _details(style, p, belt, roof, lamp_z, grille_top, ws1)
 
     # wheel arch flares and side skirts (black plastic)
     for y in (5.0, -5.0):
@@ -327,7 +340,54 @@ def build(style="suv"):
             lib.box(name, "Rim", (0.12, 0.2, 0.6), (x + sx * 0.36, y + 0.47 * ca, 1.3 + 0.47 * sa), (a - 90, 0, 0), bevel=0.03)
         lib.lathe(name, "Rim", [(0.92, 0.46), (0.8, 0.47), (0.74, 0.42), (0.74, 0.3), (0.86, 0.3), (0.92, 0.46)], 32, (x, y, 1.3), rot)
         lib.cylinder(name, "Chrome", 0.22, 0.18, (x + sx * 0.36, y, 1.3), (0, 90, 0), verts=16)
+        for k in range(5):  # wheel nuts round the centre cap
+            a = math.radians(90 + k * 72)
+            lib.cylinder(name, "Chrome", 0.045, 0.1, (x + sx * 0.4, y + 0.31 * math.cos(a), 1.3 + 0.31 * math.sin(a)), (0, 90, 0), verts=8)
         # brake disc and calliper seen through the spokes
         lib.cylinder(name, "DarkMetal", 0.62, 0.08, (x - sx * 0.05, y, 1.3), (0, 90, 0), verts=24)
 
     return p
+
+
+def _details(style, p, belt, roof, lamp_z, grille_top, ws_top):
+    """Small parts that make the car read as real from up close."""
+    suv = style == "suv"
+    # grille: dark verticals between the chrome bars and a made-up badge (a ring and an arrow)
+    for i in range(9):
+        lib.box("Body", "DarkMetal", (0.05, 0.05, grille_top - 2.15), (-1.4 + i * 0.35, 8.17, (grille_top + 2.05) / 2))
+    badge_z = (grille_top + 2.0) / 2
+    ring = [(0.24 + 0.05 * math.cos(a), 0.05 * math.sin(a)) for a in [i * math.pi / 4 for i in range(9)]]
+    lib.lathe("Body", "Chrome", ring, 24, (0, 8.24, badge_z), (90, 0, 0))
+    lib.prism("Body", "Chrome", [(-0.13, -0.08), (0.13, -0.08), (0.0, 0.14)], 8.2, 8.27, axis="Y", loc=(0, 0, badge_z))
+    # number plates
+    lib.text("Body", "Trim", "HOP 247", 0.26, (0, 8.26, 1.45), rot=(90, 0, 180), depth=0.02)
+    lib.text("Body", "Trim", "HOP 247", 0.26, (0, -8.26, 1.45), rot=(90, 0, 0), depth=0.02)
+    # model name on the tailgate (made up)
+    lib.text("Body", "Chrome", "VANTA" if suv else "AVERO", 0.26, (0, -8.17 if suv else -8.07, 3.5 if suv else 3.25), rot=(90, 0, 0), depth=0.03)
+    # dark diffuser under the rear bumper
+    lib.box("Body", "DarkMetal", (3.4, 0.45, 0.22), (0, -8.02, 0.88), bevel=0.05)
+    for x in (-1.2, -0.4, 0.4, 1.2):
+        lib.box("Body", "DarkMetal", (0.06, 0.45, 0.32), (x, -8.05, 0.82))
+    for sx in (-1, 1):
+        # side indicator on the front wings
+        lib.box("Body", "Indicator", (0.06, 0.3, 0.1), (sx * 3.72, 6.35, 2.95), bevel=0.02)
+    # fuel flap outline on the right rear wing
+    flap = [(0.27 + 0.025 * math.cos(a), 0.025 * math.sin(a)) for a in [i * math.pi / 4 for i in range(9)]]
+    lib.lathe("Body", "Trim", flap, 20, (3.69, -6.35 if suv else -6.1, belt - 0.6), (0, 90, 0))
+    # inside: rear-view mirror, centre screen, gear lever
+    lib.box("Body", "Trim", (0.75, 0.08, 0.24), (0, ws_top[0] - 0.55, ws_top[1] - 0.4), bevel=0.04)
+    lib.box("Body", "Chrome", (0.65, 0.02, 0.17), (0, ws_top[0] - 0.6, ws_top[1] - 0.4))
+    lib.box("Body", "Trim", (0.08, 0.08, 0.3), (0, ws_top[0] - 0.45, ws_top[1] - 0.15))
+    dash_back = p["cabin"][0][0] - 0.95
+    lib.box("Body", "Plastic", (0.95, 0.06, 0.55), (0, dash_back - 0.02, belt + 0.02), (-12, 0, 0), hex_color="0E1822")
+    lib.cylinder("Body", "Interior", 0.05, 0.4, (0, 1.75, 3.05), verts=8)
+    lib.sphere("Body", "Chrome", 0.12, (0, 1.75, 3.28), subdiv=1)
+    if suv:
+        # roof bars across the rails, a fin aerial and a third brake light under the spoiler
+        for y in (-1.6, -4.8):
+            lib.box("Body", "Trim", (5.3, 0.16, 0.1), (0, y, roof + 0.31), bevel=0.03)
+        lib.prism("Body", "Trim", [(-6.05, 0.0), (-5.25, 0.0), (-5.75, 0.36), (-6.05, 0.33)], -0.08, 0.08, loc=(0, 0, roof - 0.03))
+        lib.box("Body", "TailLight", (1.2, 0.06, 0.06), (0, -7.83, roof - 0.22))
+        lib.box("Body", "Trim", (0.05, 0.05, 1.3), (0.35, -8.0, 5.0), (0, 55, 0))  # rear wiper
+    else:
+        lib.box("Body", "Paint", (4.6, 0.32, 0.08), (0, -7.86, 4.0), bevel=0.03)  # lip spoiler

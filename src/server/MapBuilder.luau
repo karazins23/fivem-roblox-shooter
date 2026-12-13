@@ -47,6 +47,13 @@ local CONTAINER_COLORS = {
 	Color3.fromRGB(190, 140, 40),
 }
 
+local BARREL_COLORS = {
+	Color3.fromRGB(30, 75, 140),
+	Color3.fromRGB(150, 35, 30),
+	Color3.fromRGB(200, 150, 30),
+	Color3.fromRGB(45, 95, 55),
+}
+
 local PARKED_COLORS = {
 	Color3.fromRGB(200, 200, 205),
 	Color3.fromRGB(30, 30, 35),
@@ -106,22 +113,36 @@ local function blockCenter(i: number, j: number): Vector3
 end
 
 -- Place a real model (from assets/Models) and its mirrored twin. `frame` is a point on
--- the ground; the model is scaled to fit `fitSize` and centred there.
+-- the ground; the model is scaled to fit `fitSize` and centred there. A `ghost` model is
+-- only decoration: players and cars pass through it (bullets still hit it).
 local function twinModel(
 	template: Model,
 	frame: CFrame,
 	fitSize: Vector3,
 	alignLongSideToZ: boolean,
-	paint: Color3?
+	paint: Color3?,
+	ghost: boolean?
 )
 	for _, where in { frame, MIRROR * frame } do
 		local copy = ModelLibrary.cleanCopy(template, true)
 		if paint then
 			ModelLibrary.paint(copy, paint)
 		end
+		if ghost then
+			for _, part in copy:GetDescendants() do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+				end
+			end
+		end
 		ModelLibrary.fitTo(copy, where, fitSize, alignLongSideToZ, template)
 		copy.Parent = mapFolder
 	end
+end
+
+-- A model from assets/Models/Props (Crate, Container, Dumpster, ...), if there is one.
+local function prop(name: string): Model?
+	return ModelLibrary.find("Props", name)
 end
 
 local function pick(list: { Model }, rng: Random): Model?
@@ -135,6 +156,11 @@ end
 
 local function crate(base: CFrame, x: number, z: number, size: number?)
 	local s = size or 5
+	local template = prop("Crate")
+	if template then
+		twinModel(template, base * CFrame.new(x, CURB, z), Vector3.new(s, 0, s), false)
+		return
+	end
 	twin(
 		"Crate",
 		Vector3.new(s, s, s),
@@ -147,6 +173,11 @@ end
 local function container(base: CFrame, x: number, z: number, turned: boolean, rng: Random)
 	local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
 	local color = CONTAINER_COLORS[rng:NextInteger(1, #CONTAINER_COLORS)]
+	local template = prop("Container")
+	if template then
+		twinModel(template, base * CFrame.new(x, CURB, z) * rotation, Vector3.new(8, 8.5, 20), true, color)
+		return
+	end
 	twin(
 		"Container",
 		Vector3.new(8, 8.5, 20),
@@ -156,8 +187,22 @@ local function container(base: CFrame, x: number, z: number, turned: boolean, rn
 	)
 end
 
+-- A traffic cone at each end of a barrier, like a police road block. Only decoration.
+local function cones(base: CFrame, x: number, z: number, turned: boolean)
+	local template = prop("Cone")
+	if not template then
+		return
+	end
+	local along = if turned then Vector3.zAxis else Vector3.xAxis
+	for _, side in { -1, 1 } do
+		local at = Vector3.new(x, CURB, z) + along * side * 6.5
+		twinModel(template, base * CFrame.new(at), Vector3.new(1.7, 0, 1.7), false, nil, true)
+	end
+end
+
 local function barrier(base: CFrame, x: number, z: number, turned: boolean)
 	local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+	cones(base, x, z, turned)
 	local template = ModelLibrary.list("Barriers")[1]
 	if template then
 		twinModel(template, base * CFrame.new(x, CURB, z) * rotation, Vector3.new(10, 0, 10), false)
@@ -170,6 +215,24 @@ local function barrier(base: CFrame, x: number, z: number, turned: boolean)
 		Color3.fromRGB(200, 200, 195),
 		Enum.Material.Concrete
 	)
+end
+
+-- A few oil drums standing together (all one colour).
+local function barrels(base: CFrame, spots: { Vector3 }, rng: Random)
+	local template = prop("Barrel")
+	if not template then
+		return
+	end
+	local color = BARREL_COLORS[rng:NextInteger(1, #BARREL_COLORS)]
+	for _, at in spots do
+		twinModel(template, base * CFrame.new(at.X, CURB, at.Z), Vector3.new(2.1, 0, 2.1), false, color)
+	end
+end
+
+-- Clutter uses its own random numbers (from the block's position), so adding or removing
+-- props never moves anything else in the city.
+local function clutterRandom(base: CFrame): Random
+	return Random.new(MAP_SEED * 1000 + math.floor(base.X) * 7 + math.floor(base.Z) * 13)
 end
 
 local function tree(base: CFrame, x: number, z: number, rng: Random)
@@ -218,7 +281,18 @@ local function building(
 )
 	local template = pick(ModelLibrary.list("Buildings"), rng)
 	if template then
-		twinModel(template, base * CFrame.new(x, CURB, z), Vector3.new(width, 0, depth), false)
+		-- Turn the shop front, and the side to its right, out to the two streets next to
+		-- this lot (the lot is in a corner of the block). Models know where their front is.
+		local streetX = if x >= 0 then 1 else -1
+		local streetZ = if z >= 0 then 1 else -1
+		local at = Vector3.new(x, CURB, z)
+		if streetX == streetZ then
+			local facing = CFrame.lookAt(at, at + Vector3.new(streetX, 0, 0))
+			twinModel(template, base * facing, Vector3.new(depth, 0, width), false)
+		else
+			local facing = CFrame.lookAt(at, at + Vector3.new(0, 0, streetZ))
+			twinModel(template, base * facing, Vector3.new(width, 0, depth), false)
+		end
 		return
 	end
 	local color = PALETTE[rng:NextInteger(1, #PALETTE)]
@@ -343,6 +417,23 @@ local function lotBlock(base: CFrame, rng: Random)
 		PALETTE[rng:NextInteger(1, #PALETTE)],
 		Enum.Material.Brick
 	)
+	-- a dumpster and oil drums round the yard side of the shop
+	local clutter = clutterRandom(base)
+	local yardSide = if cornerZ > 0 then -1 else 1
+	local dumpster = prop("Dumpster")
+	if dumpster then
+		local facing = if cornerZ > 0 then CFrame.identity else CFrame.Angles(0, math.pi, 0)
+		twinModel(
+			dumpster,
+			base * CFrame.new(cornerX - 4, CURB, cornerZ + yardSide * 13.6) * facing,
+			Vector3.new(6.8, 0, 4.2),
+			false
+		)
+	end
+	barrels(base, {
+		Vector3.new(cornerX + 3, 0, cornerZ + yardSide * 12.6),
+		Vector3.new(cornerX + 5.3, 0, cornerZ + yardSide * 12.9),
+	}, clutter)
 	-- containers, crates and barriers scattered around the yard
 	for _ = 1, rng:NextInteger(2, 3) do
 		container(
@@ -366,25 +457,51 @@ local function parkBlock(base: CFrame, rng: Random)
 	for _ = 1, rng:NextInteger(6, 9) do
 		tree(base, rng:NextNumber(-48, 48), rng:NextNumber(-48, 48), rng)
 	end
+	local hedgeModel = prop("Hedge")
 	for _ = 1, rng:NextInteger(3, 4) do
 		local turned = rng:NextNumber() < 0.5
 		local size = if turned then Vector3.new(2.5, 3, 18) else Vector3.new(18, 3, 2.5)
+		local x, z = rng:NextNumber(-40, 40), rng:NextNumber(-40, 40)
+		if hedgeModel then
+			local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+			twinModel(hedgeModel, base * CFrame.new(x, CURB, z) * rotation, Vector3.new(18.5, 0, 3), false)
+		else
+			twin(
+				"Hedge",
+				size,
+				base * CFrame.new(x, CURB + 1.5, z),
+				Color3.fromRGB(55, 100, 50),
+				Enum.Material.Grass
+			)
+		end
+	end
+	local fountainModel = prop("Fountain")
+	if fountainModel then
+		twinModel(fountainModel, base * CFrame.new(0, CURB, 0), Vector3.new(16.5, 0, 16.5), false)
+	else
 		twin(
-			"Hedge",
-			size,
-			base * CFrame.new(rng:NextNumber(-40, 40), CURB + 1.5, rng:NextNumber(-40, 40)),
-			Color3.fromRGB(55, 100, 50),
-			Enum.Material.Grass
+			"Fountain",
+			Vector3.new(4, 16, 16),
+			base * CFrame.new(0, CURB + 2, 0) * CFrame.Angles(0, 0, math.pi / 2),
+			Color3.fromRGB(180, 180, 175),
+			Enum.Material.Concrete,
+			Enum.PartType.Cylinder
 		)
 	end
-	twin(
-		"Fountain",
-		Vector3.new(4, 16, 16),
-		base * CFrame.new(0, CURB + 2, 0) * CFrame.Angles(0, 0, math.pi / 2),
-		Color3.fromRGB(180, 180, 175),
-		Enum.Material.Concrete,
-		Enum.PartType.Cylinder
-	)
+	-- benches round the fountain, facing it, with a bin beside every other one
+	local benchModel, bin = prop("Bench"), prop("TrashBin")
+	local middle = Vector3.new(0, CURB, 0)
+	for k = 0, 3 do
+		local angle = math.pi / 4 + k * math.pi / 2
+		local at = Vector3.new(math.cos(angle) * 12.5, CURB, math.sin(angle) * 12.5)
+		local facingFountain = CFrame.lookAt(at, middle)
+		if benchModel then
+			twinModel(benchModel, base * facingFountain, Vector3.new(6.3, 0, 2.6), false)
+		end
+		if bin and k % 2 == 0 then
+			twinModel(bin, base * facingFountain * CFrame.new(4.4, 0, 0), Vector3.new(2.2, 0, 2.2), false)
+		end
+	end
 end
 
 -- The team garage. `garage` is Config's garage CFrame (cars face its LookVector).
@@ -415,6 +532,16 @@ local function garageBlock(base: CFrame, garage: CFrame)
 				Enum.Material.Concrete
 			)
 		end
+	end
+	-- oil drums in the back corners
+	local clutter = clutterRandom(base)
+	for _, x in { -26, 26 } do
+		local corner = garage * CFrame.new(x, 0, 25)
+		local spots = {}
+		for _, offset in { Vector3.zero, Vector3.new(0, 0, -2.3), Vector3.new(-2.2 * math.sign(x), 0, 0.6) } do
+			table.insert(spots, base:PointToObjectSpace((corner * CFrame.new(offset)).Position))
+		end
+		barrels(base, spots, clutter)
 	end
 	-- some cover out front
 	barrier(base, 0, -45, false)
