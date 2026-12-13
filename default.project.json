@@ -2,6 +2,11 @@
   "name": "HopoutShooter",
   "tree": {
     "$className": "DataModel",
+    "ReplicatedFirst": {
+      "LoadingScreen": {
+        "$path": "src/loading/LoadingScreen.client.luau"
+      }
+    },
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
@@ -30,6 +35,9 @@
           "$className": "RemoteEvent"
         },
         "Vehicle": {
+          "$className": "RemoteEvent"
+        },
+        "LobbyVote": {
           "$className": "RemoteEvent"
         }
       },
