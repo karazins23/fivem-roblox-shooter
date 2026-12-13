@@ -14,8 +14,10 @@ stubbed Elo system. Nothing is pretty yet. It's built so we can test whether the
 | Feature | Status |
 | --- | --- |
 | 5v5 teams (Blue vs Red), auto-balanced each match | Working |
-| Big greybox city: 6x6 blocks of buildings, parking lots, parks, alleys; both halves mirrored | Working |
-| 3 drivable cars per team, F to get in/out, custom arcade handling with handbrake drifts | Working (needs tuning in Studio) |
+| City map: 6x6 blocks of buildings with floors and windows, parking lots, parks, alleys, street lights, parked cars; both halves mirrored | Working |
+| 3 drivable cars per team, custom handling with 5 gears and handbrake drifts | Working (needs tuning in Studio) |
+| Getting in/out takes about a second (door opens, you climb in/out); no shooting until you're out | Working |
+| Cars with opening doors, lights, bumpers, wheels that spin and steer | Working |
 | Passengers can shoot from cars, drivers can't | Working |
 | Cars can be shot until they break down (smoke, can't drive) | Working |
 | Cars pass through people, so nobody gets run over | Working |
@@ -142,7 +144,8 @@ Click **Cleanup** in the Test tab to close them all.
 
 ### Tuning the feel
 Almost everything about how the game feels is a number in `src/shared/Config.luau`:
-- **Cars:** `Config.Car` (top speed, acceleration, turn rate, grip, drift grip, suspension, car health)
+- **Cars:** `Config.Car` (top speed, gears, acceleration, turn rate, grip, drift grip, suspension, car health)
+- **Getting in/out:** `ENTER_CAR_TIME`, `EXIT_CAR_TIME`, `EXIT_SHOOT_DELAY`
 - **Walking:** `WALK_SPEED`, `SPRINT_SPEED`, `AIM_WALK_SPEED`, `JUMP_HEIGHT`
 - **Camera:** `CAMERA_DISTANCE`, `CAR_CAMERA_DISTANCE`, `AIM_SHOULDER_OFFSET`, `FOV`, `AIM_FOV`
 - **Guns:** `src/shared/Weapons.luau` (damage, fire rate, spread, bloom, recoil)
@@ -166,7 +169,7 @@ src/
   server/                 -> ServerScriptService.Server
     init.server.luau      Starts everything
     RoundService.luau     The match loop: spawning, round wins, match end
-    VehicleService.luau   Spawning cars, F to get in/out, who simulates each car, car damage
+    VehicleService.luau   Spawning cars, getting in/out (with animation), who simulates each car, car damage
     CarBuilder.luau       Builds a car out of parts
     CombatService.luau    Checks every shot and deals damage
     MapBuilder.luau       Builds the greybox city out of blocks
@@ -180,6 +183,7 @@ src/
     MovementController.luau  Walk / sprint / aim speeds
     VehicleController.luau   F key, driving your car, handbrake
     WeaponController.luau Shooting, reloading, switching guns
+    WheelAnimator.luau    Spins and steers car wheels
     Hud.luau              Score, timer, crosshair, ammo, car speed, prompts, teammate markers
     Effects.luau          Tracers, muzzle flash, bullet impacts
 ```

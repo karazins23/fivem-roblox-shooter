@@ -66,6 +66,9 @@ local function canShoot(): boolean
 	if not character:GetAttribute("InRound") or gameState:GetAttribute("Phase") ~= Config.Phase.Live then
 		return false
 	end
+	if (character:GetAttribute("BusyUntil") or 0) > workspace:GetServerTimeNow() then
+		return false -- getting in or out of a car
+	end
 	return CameraController.active and not reloading
 end
 

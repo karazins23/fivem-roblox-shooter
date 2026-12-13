@@ -8,6 +8,9 @@
 	  - Grip: each corner pushes against sideways sliding. Pull the handbrake and the
 	    rear corners lose most of their grip, so the back end slides out (drift).
 	  - Engine and brakes: a push forwards or backwards, only while wheels touch the ground.
+	    The engine goes through 5 gears (strong pull in low gears, gentle in high gears,
+	    a short pause at each gear change), the gas pedal ramps up smoothly, and air drag
+	    grows with speed. Together that gives a believable build-up of speed.
 	  - Steering: we turn the car directly at a rate that depends on speed.
 
 	Whoever owns the car's physics runs this every frame: the driver's computer while
@@ -26,7 +29,38 @@ local CarPhysics = {}
 
 CarPhysics.WHEELS = { "WheelFL", "WheelFR", "WheelRL", "WheelRR" }
 
-local flipTimers: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+-- Per-car state that only matters to whoever is simulating the car right now.
+type CarState = { flipTime: number, gear: number, shiftTimer: number, pedal: number }
+local states: { [Model]: CarState } = setmetatable({}, { __mode = "k" }) :: any
+
+local function getState(car: Model): CarState
+	local state = states[car]
+	if not state then
+		state = { flipTime = 0, gear = 1, shiftTimer = 0, pedal = 0 }
+		states[car] = state
+	end
+	return state
+end
+
+-- The gear the car is in (for the HUD). Only meaningful on the computer driving it.
+function CarPhysics.getGear(car: Model): number
+	return getState(car).gear
+end
+
+-- Pick the right gear for this speed. Returns true if we just changed gear.
+local function updateGear(state: CarState, forwardSpeed: number): boolean
+	local gears = Car.gears
+	local current = gears[state.gear]
+	if state.gear < #gears and forwardSpeed >= current.topSpeed * Car.maxSpeed * 0.97 then
+		state.gear += 1
+		return true
+	end
+	if state.gear > 1 and forwardSpeed < gears[state.gear - 1].topSpeed * Car.maxSpeed * 0.8 then
+		state.gear -= 1
+		return true
+	end
+	return false
+end
 
 local function rayParams(car: Model): RaycastParams
 	local params = RaycastParams.new()
@@ -90,15 +124,27 @@ function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake:
 	end
 
 	-- 2. Engine and brakes.
+	local state = getState(car)
+	-- The gas pedal moves smoothly instead of jumping straight to full power.
+	local wantedPedal = math.max(throttle, 0)
+	state.pedal += math.clamp(
+		wantedPedal - state.pedal,
+		-dt * Car.throttleResponse * 2,
+		dt * Car.throttleResponse
+	)
+	state.shiftTimer = math.max(0, state.shiftTimer - dt)
+	if updateGear(state, forwardSpeed) and throttle > 0.05 then
+		state.shiftTimer = Car.shiftTime
+	end
+
 	local drive = Vector3.zero
 	if grounded >= 2 then
 		if throttle > 0.05 then
 			if forwardSpeed < -1 then
 				drive = look * mass * Car.brakeDeceleration
-			elseif forwardSpeed < Car.maxSpeed then
-				-- push a bit less as you get near top speed
-				local falloff = 1 - 0.6 * math.clamp(forwardSpeed / Car.maxSpeed, 0, 1)
-				drive = look * mass * Car.acceleration * throttle * falloff
+			elseif state.shiftTimer <= 0 then
+				local gear = Car.gears[state.gear]
+				drive = look * mass * Car.acceleration * gear.pull * state.pedal
 			end
 		elseif throttle < -0.05 then
 			if forwardSpeed > 1 then
@@ -112,6 +158,14 @@ function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake:
 		if handbrake and math.abs(forwardSpeed) > 0.5 then
 			drive -= look * math.sign(forwardSpeed) * mass * Car.handbrakeDeceleration
 		end
+	end
+	-- Air drag (grows with speed squared), which also sets the real top speed.
+	local totalSpeed = velocity.Magnitude
+	if totalSpeed > 1 then
+		drive -= velocity.Unit * totalSpeed * totalSpeed * Car.airDrag * mass
+	end
+	if forwardSpeed > Car.maxSpeed then
+		drive -= look * (forwardSpeed - Car.maxSpeed) * mass * 2
 	end
 	local driveForce = center:FindFirstChild("Drive") :: VectorForce?
 	if driveForce then
@@ -144,9 +198,9 @@ function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake:
 
 	-- 5. Upside down and stopped for 2 seconds? Flip it back over.
 	if up.Y < 0.2 and velocity.Magnitude < 4 then
-		flipTimers[car] = (flipTimers[car] or 0) + dt
-		if flipTimers[car] > 2 then
-			flipTimers[car] = 0
+		state.flipTime += dt
+		if state.flipTime > 2 then
+			state.flipTime = 0
 			local flatLook = Vector3.new(look.X, 0, look.Z)
 			if flatLook.Magnitude < 0.1 then
 				flatLook = Vector3.new(0, 0, -1)
@@ -157,7 +211,7 @@ function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake:
 			chassis.AssemblyAngularVelocity = Vector3.zero
 		end
 	else
-		flipTimers[car] = 0
+		state.flipTime = 0
 	end
 end
 

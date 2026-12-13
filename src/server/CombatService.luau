@@ -223,6 +223,9 @@ local function onFire(
 	if not character:GetAttribute("InRound") then
 		return -- spectators in the lobby can't shoot
 	end
+	if (character:GetAttribute("BusyUntil") or 0) > workspace:GetServerTimeNow() then
+		return -- getting in or out of a car
+	end
 	if weaponName ~= loadout.equipped or loadout.reloading then
 		return
 	end

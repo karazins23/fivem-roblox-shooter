@@ -3,8 +3,9 @@
 	Builds a greybox city out of plain parts when the server starts.
 	Greybox = simple blocks, so we can test how the map plays before making it pretty.
 
-	The city is a 6 x 6 grid of blocks with streets between them. Each block is one of:
-	  - City:   buildings with alleys between them
+	The city is a 6 x 6 grid of blocks with streets between them. Every block gets street
+	lights and sometimes cars parked at the curb (solid cover). Each block is one of:
+	  - City:   buildings (glass with concrete floors) with alleys between them
 	  - Lot:    open parking / industrial yard with containers and crates (good hopout spots)
 	  - Park:   grass, trees and low hedges
 	  - Garage: a team's starting area (two opposite corners)
@@ -43,6 +44,15 @@ local CONTAINER_COLORS = {
 	Color3.fromRGB(45, 90, 140),
 	Color3.fromRGB(60, 120, 70),
 	Color3.fromRGB(190, 140, 40),
+}
+
+local PARKED_COLORS = {
+	Color3.fromRGB(200, 200, 205),
+	Color3.fromRGB(30, 30, 35),
+	Color3.fromRGB(120, 25, 30),
+	Color3.fromRGB(40, 60, 110),
+	Color3.fromRGB(150, 150, 155),
+	Color3.fromRGB(220, 190, 60),
 }
 
 local mapFolder: Folder
@@ -154,23 +164,112 @@ local function sidewalk(base: CFrame, color: Color3, material: Enum.Material)
 	twin("Ground", Vector3.new(BLOCK, CURB, BLOCK), base * CFrame.new(0, CURB / 2, 0), color, material)
 end
 
+-- A building with floors: a dark glass core with a concrete slab at every floor and
+-- pillars at the corners, so it reads as "windows" from a distance. Plus roof details.
+local function building(
+	base: CFrame,
+	x: number,
+	z: number,
+	width: number,
+	depth: number,
+	height: number,
+	rng: Random
+)
+	local color = PALETTE[rng:NextInteger(1, #PALETTE)]
+	local floorHeight = 10
+	local floors = math.max(2, math.floor(height / floorHeight))
+	height = floors * floorHeight
+	local origin = base * CFrame.new(x, CURB, z)
+	twin(
+		"BuildingGlass",
+		Vector3.new(width - 1, height, depth - 1),
+		origin * CFrame.new(0, height / 2, 0),
+		Color3.fromRGB(45, 60, 75),
+		Enum.Material.Glass
+	)
+	for floor = 0, floors do
+		local slabHeight = if floor == 0 then 3 else 1.6
+		twin(
+			"BuildingFloor",
+			Vector3.new(width, slabHeight, depth),
+			origin
+				* CFrame.new(
+					0,
+					floor * floorHeight + slabHeight / 2 - (if floor == floors then 0.5 else 0),
+					0
+				),
+			color,
+			Enum.Material.Concrete
+		)
+	end
+	for _, cx in { -1, 1 } do
+		for _, cz in { -1, 1 } do
+			twin(
+				"BuildingPillar",
+				Vector3.new(2, height, 2),
+				origin * CFrame.new(cx * (width / 2 - 1), height / 2, cz * (depth / 2 - 1)),
+				color,
+				Enum.Material.Concrete
+			)
+		end
+	end
+	-- roof: parapet edge, an air-con box and maybe a water tank
+	twin(
+		"Roof",
+		Vector3.new(width - 2, 0.6, depth - 2),
+		origin * CFrame.new(0, height + 1.2, 0),
+		Color3.fromRGB(80, 80, 85),
+		Enum.Material.Concrete
+	)
+	twin(
+		"AirCon",
+		Vector3.new(5, 3, 4),
+		origin
+			* CFrame.new(
+				rng:NextNumber(-width / 4, width / 4),
+				height + 3,
+				rng:NextNumber(-depth / 4, depth / 4)
+			),
+		Color3.fromRGB(170, 170, 170),
+		Enum.Material.Metal
+	)
+	if rng:NextNumber() < 0.4 then
+		twin(
+			"WaterTank",
+			Vector3.new(6, 6, 6),
+			origin * CFrame.new(width / 4, height + 4.5, -depth / 4) * CFrame.Angles(0, 0, math.pi / 2),
+			Color3.fromRGB(120, 90, 60),
+			Enum.Material.Wood,
+			Enum.PartType.Cylinder
+		)
+	end
+	-- an entrance on the street side
+	twin(
+		"Entrance",
+		Vector3.new(6, 8, 0.4),
+		origin * CFrame.new(0, 4.5, -depth / 2 - 0.1),
+		Color3.fromRGB(30, 30, 35),
+		Enum.Material.Glass
+	)
+end
+
 local function cityBlock(base: CFrame, rng: Random)
 	sidewalk(base, Color3.fromRGB(165, 165, 160), Enum.Material.Concrete)
 	-- 2 x 2 lots with a 12 stud alley cross in the middle
 	for _, lx in { -33, 33 } do
 		for _, lz in { -33, 33 } do
 			if rng:NextNumber() < 0.75 then
-				local width = rng:NextNumber(34, 50)
-				local depth = rng:NextNumber(34, 50)
+				local width = rng:NextNumber(34, 48)
+				local depth = rng:NextNumber(34, 48)
 				local height = rng:NextNumber(22, 85)
-				local x = lx + rng:NextNumber(-2, 2)
-				local z = lz + rng:NextNumber(-2, 2)
-				twin(
-					"Building",
-					Vector3.new(width, height, depth),
-					base * CFrame.new(x, CURB + height / 2, z),
-					PALETTE[rng:NextInteger(1, #PALETTE)],
-					Enum.Material.Concrete
+				building(
+					base,
+					lx + rng:NextNumber(-2, 2),
+					lz + rng:NextNumber(-2, 2),
+					width,
+					depth,
+					height,
+					rng
 				)
 			else
 				-- empty lot: a few crates and a barrier
@@ -275,6 +374,94 @@ local function garageBlock(base: CFrame, garage: CFrame)
 	barrier(base, 0, -45, false)
 	crate(base, 45, 30)
 	crate(base, -45, -30)
+end
+
+-- A parked car on the street: solid cover you can hide behind (it doesn't move).
+local function parkedCar(base: CFrame, x: number, z: number, rotation: number, rng: Random)
+	local cf = base * CFrame.new(x, 0, z) * CFrame.Angles(0, rotation, 0)
+	local paint = PARKED_COLORS[rng:NextInteger(1, #PARKED_COLORS)]
+	twin(
+		"ParkedCarBody",
+		Vector3.new(6.5, 2.4, 14),
+		cf * CFrame.new(0, 2.2, 0),
+		paint,
+		Enum.Material.SmoothPlastic
+	)
+	twin(
+		"ParkedCarCabin",
+		Vector3.new(6, 2.4, 7),
+		cf * CFrame.new(0, 4.6, 1),
+		Color3.fromRGB(40, 50, 60),
+		Enum.Material.Glass
+	)
+	twin(
+		"ParkedCarRoof",
+		Vector3.new(6.1, 0.4, 6),
+		cf * CFrame.new(0, 5.9, 1.2),
+		paint,
+		Enum.Material.SmoothPlastic
+	)
+	for _, wx in { -3, 3 } do
+		for _, wz in { -4.6, 4.6 } do
+			twin(
+				"ParkedCarWheel",
+				Vector3.new(1, 2.4, 2.4),
+				cf * CFrame.new(wx, 1.2, wz),
+				Color3.fromRGB(25, 25, 25),
+				Enum.Material.Rubber,
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+end
+
+-- Street lights on two corners of a block, and a few cars parked along its curbs.
+local function streetFurniture(base: CFrame, rng: Random, withParkedCars: boolean)
+	for _, corner in { Vector2.new(-1, -1), Vector2.new(1, 1) } do
+		local x, z = corner.X * (BLOCK / 2 - 2), corner.Y * (BLOCK / 2 - 2)
+		twin(
+			"LampPost",
+			Vector3.new(18, 0.8, 0.8),
+			base * CFrame.new(x, CURB + 9, z) * CFrame.Angles(0, 0, math.pi / 2),
+			Color3.fromRGB(60, 60, 65),
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder
+		)
+		local outward = Vector3.new(corner.X, 0, corner.Y).Unit * 3
+		twin(
+			"LampArm",
+			Vector3.new(0.5, 0.5, 4.5),
+			base
+				* CFrame.lookAt(
+					Vector3.new(x, CURB + 18, z) + outward / 2,
+					Vector3.new(x, CURB + 18, z) + outward
+				),
+			Color3.fromRGB(60, 60, 65),
+			Enum.Material.Metal
+		)
+		twin(
+			"Lamp",
+			Vector3.new(1.6, 0.5, 1.6),
+			base * CFrame.new(Vector3.new(x, CURB + 17.6, z) + outward),
+			Color3.fromRGB(255, 240, 200),
+			Enum.Material.Neon
+		)
+	end
+	-- parked cars on the street next to the curb (one side picked at random)
+	for _ = 1, if withParkedCars then rng:NextInteger(0, 2) else 0 do
+		local side = rng:NextInteger(1, 4)
+		local along = rng:NextNumber(-45, 45)
+		local curb = BLOCK / 2 + 4.5
+		if side == 1 then
+			parkedCar(base, curb, along, 0, rng)
+		elseif side == 2 then
+			parkedCar(base, -curb, along, math.pi, rng)
+		elseif side == 3 then
+			parkedCar(base, along, curb, math.pi / 2, rng)
+		else
+			parkedCar(base, along, -curb, -math.pi / 2, rng)
+		end
+	end
 end
 
 local function streetLines()
@@ -382,6 +569,7 @@ function MapBuilder.build()
 				local base = CFrame.new(blockCenter(i, j))
 				if i == 0 and j == 0 then
 					garageBlock(base, blueGarage)
+					streetFurniture(base, rng, false) -- no parked cars blocking the garage exit
 				else
 					local roll = rng:NextNumber()
 					if roll < 0.5 then
@@ -391,6 +579,7 @@ function MapBuilder.build()
 					else
 						parkBlock(base, rng)
 					end
+					streetFurniture(base, rng, true)
 				end
 			end
 		end
