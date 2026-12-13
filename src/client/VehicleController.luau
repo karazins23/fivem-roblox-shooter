@@ -5,6 +5,7 @@
 	- F: get into the nearest car (driver seat if free) or get out.
 	- While you are the driver, this computer runs the car's physics (Shared/CarPhysics),
 	  so steering feels instant. W/S = gas/brake/reverse, A/D = steer, Space = handbrake.
+	- Hold Left Shift for nitro (uses the boost meter, which refills over time).
 	- Space never throws you out of a car (only F does).
 	- Cars can't move until the round goes live.
 ]]
@@ -17,6 +18,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local CarPhysics = require(ReplicatedStorage.Shared.CarPhysics)
+local MovementConfig = require(ReplicatedStorage.Shared.MovementConfig)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local gameState = ReplicatedStorage:WaitForChild("GameState")
@@ -29,6 +31,10 @@ local BLOCK_JUMP = "BlockJumpInCar"
 
 local handbrake = false
 local blocking = false
+
+-- Nitro meter (0..100). Kept on this computer only; it's just for the driver.
+VehicleController.boostMeter = 100
+VehicleController.boosting = false
 
 -- The car the player is sitting in (and whether they are the driver), if any.
 function VehicleController.getCurrentCar(): (Model?, boolean)
@@ -102,10 +108,19 @@ function VehicleController.init()
 		end
 	end)
 
+	-- The nitro meter refills whenever you're not boosting.
+	RunService.Heartbeat:Connect(function(dt)
+		if not VehicleController.boosting then
+			VehicleController.boostMeter =
+				math.min(100, VehicleController.boostMeter + MovementConfig.Nitro.refillPerSecond * dt)
+		end
+	end)
+
 	-- Drive (only when we are the driver).
 	RunService.PreSimulation:Connect(function(dt)
 		local car, isDriver = VehicleController.getCurrentCar()
 		if not car or not isDriver then
+			VehicleController.boosting = false
 			return
 		end
 		local seat = car:FindFirstChild("Driver") :: VehicleSeat?
@@ -115,7 +130,24 @@ function VehicleController.init()
 		local live = gameState:GetAttribute("Phase") == Config.Phase.Live
 		local throttle = if live then seat.ThrottleFloat else 0
 		local steer = if live then seat.SteerFloat else 0
-		CarPhysics.step(car, throttle, steer, handbrake or not live, dt)
+
+		-- Nitro
+		local nitro = MovementConfig.Nitro
+		local wantsBoost = live and throttle > 0.05 and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+		if
+			wantsBoost
+			and (VehicleController.boosting or VehicleController.boostMeter >= nitro.minimumToStart)
+		then
+			VehicleController.boosting = VehicleController.boostMeter > 0
+		else
+			VehicleController.boosting = false
+		end
+		if VehicleController.boosting then
+			VehicleController.boostMeter =
+				math.max(0, VehicleController.boostMeter - nitro.drainPerSecond * dt)
+		end
+
+		CarPhysics.step(car, throttle, steer, handbrake or not live, dt, VehicleController.boosting)
 	end)
 end
 

@@ -22,6 +22,7 @@
 ]]
 
 local Config = require(script.Parent.Config)
+local MovementConfig = require(script.Parent.MovementConfig)
 
 local Car = Config.Car
 
@@ -72,7 +73,15 @@ local function rayParams(car: Model): RaycastParams
 end
 
 -- throttle: -1 (reverse) .. 1 (forward). steer: -1 (left) .. 1 (right). handbrake: true/false.
-function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake: boolean, dt: number)
+-- boosting: nitro is on (the caller checks the boost meter).
+function CarPhysics.step(
+	car: Model,
+	throttle: number,
+	steer: number,
+	handbrake: boolean,
+	dt: number,
+	boosting: boolean?
+)
 	local chassis = car.PrimaryPart
 	if not chassis or chassis.Anchored then
 		return
@@ -164,8 +173,21 @@ function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake:
 	if totalSpeed > 1 then
 		drive -= velocity.Unit * totalSpeed * totalSpeed * Car.airDrag * mass
 	end
-	if forwardSpeed > Car.maxSpeed then
-		drive -= look * (forwardSpeed - Car.maxSpeed) * mass * 2
+	-- Nitro: an extra push and a higher top speed.
+	local nitro = MovementConfig.Nitro
+	local topSpeed = Car.maxSpeed
+	if boosting and grounded >= 2 and throttle > 0.05 then
+		topSpeed += nitro.extraTopSpeed
+		if forwardSpeed < topSpeed then
+			drive += look * mass * nitro.extraAcceleration
+		end
+	end
+	if forwardSpeed > topSpeed then
+		drive -= look * (forwardSpeed - topSpeed) * mass * 2
+	end
+	-- Downforce: the faster you go, the harder the car is pushed onto the road.
+	if grounded >= 2 then
+		drive -= up * math.abs(forwardSpeed) * MovementConfig.Downforce * mass
 	end
 	local driveForce = center:FindFirstChild("Drive") :: VectorForce?
 	if driveForce then

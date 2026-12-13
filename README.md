@@ -304,3 +304,19 @@ stylua src        # formats the code
 - Save Elo with [ProfileStore](https://github.com/MadStudioRoblox/ProfileStore) (`DataService.luau` is ready for it)
 - Switch networking to [Blink](https://github.com/1Axen/blink) once the remotes settle
 - A real (hand-built) map
+
+---
+
+## Movement tech (FiveM hopout style)
+
+Movement is built for fast PvP. All the numbers are in `src/shared/MovementConfig.luau`.
+
+| Move | How | What it does |
+| --- | --- | --- |
+| Sprint | Hold **Left Shift** | Speeds up smoothly to sprint speed |
+| Strafe boost | While sprinting, tap **A** and **D** back and forth quickly | Each quick switch adds speed (up to +9). Shows "BOOST +N" under the crosshair |
+| Combat roll | Hold **right mouse**, hold a direction, press **Space** | Quick roll that drops your body low. You can shoot right after it |
+| Glitch roll | **Space** again during a roll (early in it), or let go of **right mouse** mid-roll | Cancels straight into the next roll (up to 3 in a row, each faster), or snaps you out of the roll early |
+| Slide | Press **C** while sprinting | Low, fast slide; you can shoot while sliding |
+| Hop-out boost | Get out of a moving car | You keep part of the car's speed for a moment |
+| Nitro | Hold **Left Shift** while driving | Extra acceleration and top speed. Uses the blue meter, which refills by itself |

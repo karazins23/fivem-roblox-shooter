@@ -21,7 +21,8 @@ local player = Players.LocalPlayer
 
 local CameraController = {}
 CameraController.aiming = false -- right mouse held (and allowed to aim)
-CameraController.active = false -- camera is controlling the mouse (alive, Alt not held)
+CameraController.active = false -- you can shoot: alive, Alt not held, not mid-roll
+CameraController.suppressShooting = false -- set by MovementController during a roll
 
 local rightMouseHeld = false
 local faceCameraUntil = 0
@@ -50,10 +51,11 @@ local function update(dt: number)
 	local seat = humanoid and humanoid.SeatPart
 	local driving = seat ~= nil and seat:IsA("VehicleSeat")
 
-	CameraController.active = alive and not freeMouse
-	CameraController.aiming = rightMouseHeld and CameraController.active and not driving
+	local controlsMouse = alive and not freeMouse
+	CameraController.active = controlsMouse and not CameraController.suppressShooting
+	CameraController.aiming = rightMouseHeld and controlsMouse and not driving
 
-	if CameraController.active then
+	if controlsMouse then
 		-- This runs right after Roblox's camera script each frame, so our mouse lock wins.
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
