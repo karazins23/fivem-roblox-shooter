@@ -47,6 +47,110 @@ local function isUnsafe(instance: Instance): boolean
 	return false
 end
 
+-- Roblox look for each material word in a part name. Material names are strings so an
+-- unknown one can't break the script.
+type Look = {
+	material: string,
+	color: Color3,
+	reflectance: number?,
+	transparency: number?,
+}
+local LOOKS: { [string]: Look } = {
+	Paint = { material = "SmoothPlastic", color = Color3.fromRGB(60, 64, 72), reflectance = 0.15 },
+	Trim = { material = "SmoothPlastic", color = Color3.fromRGB(28, 28, 30) },
+	Chrome = { material = "Metal", color = Color3.fromRGB(205, 205, 210), reflectance = 0.3 },
+	Glass = { material = "Glass", color = Color3.fromRGB(25, 35, 45), reflectance = 0.2, transparency = 0.45 },
+	Light = { material = "Neon", color = Color3.fromRGB(255, 245, 225) },
+	TailLight = { material = "Neon", color = Color3.fromRGB(200, 20, 20) },
+	Indicator = { material = "Neon", color = Color3.fromRGB(255, 140, 30) },
+	Tyre = { material = "Rubber", color = Color3.fromRGB(25, 25, 25) },
+	Rim = { material = "Metal", color = Color3.fromRGB(165, 168, 175) },
+	Interior = { material = "Fabric", color = Color3.fromRGB(40, 40, 42) },
+	Plate = { material = "SmoothPlastic", color = Color3.fromRGB(230, 230, 220) },
+	Concrete = { material = "Concrete", color = Color3.fromRGB(160, 158, 150) },
+	Brick = { material = "Brick", color = Color3.fromRGB(140, 75, 58) },
+	Plaster = { material = "Plaster", color = Color3.fromRGB(215, 200, 170) },
+	Window = { material = "SmoothPlastic", color = Color3.fromRGB(35, 48, 62), reflectance = 0.35 },
+	Metal = { material = "Metal", color = Color3.fromRGB(120, 122, 128) },
+	DarkMetal = { material = "Metal", color = Color3.fromRGB(40, 40, 44) },
+	Wood = { material = "Wood", color = Color3.fromRGB(110, 75, 45) },
+	Fabric = { material = "Fabric", color = Color3.fromRGB(180, 40, 40) },
+	Neon = { material = "Neon", color = Color3.fromRGB(255, 80, 120) },
+	Tiles = { material = "CeramicTiles", color = Color3.fromRGB(150, 150, 145) },
+	Leaves = { material = "LeafyGrass", color = Color3.fromRGB(70, 110, 45) },
+	Bark = { material = "Wood", color = Color3.fromRGB(90, 65, 45) },
+	Pavement = { material = "Pavement", color = Color3.fromRGB(115, 115, 112) },
+}
+
+local function enumMaterial(name: string): Enum.Material
+	local ok, material = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	return if ok and material then material else Enum.Material.SmoothPlastic
+end
+
+-- "Facade_Brick_8E4B3A" -> "Brick", Color3 (or nil when the name has no colour)
+local function parseName(name: string): (string?, Color3?)
+	local parts = string.split(name, "_")
+	if #parts < 2 then
+		return nil, nil
+	end
+	local last = parts[#parts]
+	if #parts >= 3 and #last == 6 and string.match(last, "^%x+$") then
+		local ok, color = pcall(Color3.fromHex, last)
+		return parts[#parts - 1], if ok then color else nil
+	end
+	return last, nil
+end
+
+-- Give every part named <Piece>_<Material>[_<RRGGBB>] its Roblox material and colour.
+-- Parts with other names (Toolbox models) are left alone.
+function ModelLibrary.applyLooks(model: Instance)
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			local word, color = parseName(part.Name)
+			local look = word and LOOKS[word]
+			if look then
+				-- The game sets the look itself, so drop anything the importer added
+				for _, child in part:GetChildren() do
+					if child:IsA("SurfaceAppearance") then
+						child:Destroy()
+					end
+				end
+				if part:IsA("MeshPart") then
+					pcall(function()
+						part.TextureID = ""
+					end)
+				end
+				part.Material = enumMaterial(look.material)
+				part.Color = color or look.color
+				part.Reflectance = look.reflectance or 0
+				part.Transparency = look.transparency or 0
+				part.CastShadow = look.material ~= "Neon" and look.material ~= "Glass"
+			end
+		end
+	end
+end
+
+-- Recolour the car paint (parts named ..._Paint) of a model.
+function ModelLibrary.paint(model: Instance, color: Color3)
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") and parseName(part.Name) == "Paint" then
+			part.Color = color
+		end
+	end
+end
+
+-- A model with this exact name in a category folder, if there is one.
+function ModelLibrary.find(category: string, name: string): Model?
+	for _, model in ModelLibrary.list(category) do
+		if model.Name == name then
+			return model
+		end
+	end
+	return nil
+end
+
 -- All models in a category folder ("Car", "Buildings", "Trees"). Empty if none.
 function ModelLibrary.list(category: string): { Model }
 	local root = ServerStorage:FindFirstChild("Models")
@@ -70,6 +174,7 @@ function ModelLibrary.cleanCopy(template: Model, anchored: boolean): Model
 			item:Destroy()
 		end
 	end
+	ModelLibrary.applyLooks(copy)
 	for _, part in copy:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.Anchored = anchored

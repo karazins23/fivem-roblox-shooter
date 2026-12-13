@@ -219,6 +219,7 @@ function CarBuilder.build(
 		hinge.Part1 = door
 		hinge.C0 = CFrame.new(info.hinge)
 		hinge.C1 = CFrame.new(0, 0, -DOOR_LENGTH / 2) -- the door's front edge sits on the hinge
+		door.CFrame = chassis.CFrame * hinge.C0 * hinge.C1:Inverse() -- so it's in place before the car exists
 		hinge.Parent = door
 		door:SetAttribute("OpenAngle", info.openAngle)
 		door.Parent = car
@@ -244,6 +245,7 @@ function CarBuilder.build(
 		axle.Part0 = chassis
 		axle.Part1 = tyre
 		axle.C0 = CFrame.new(position)
+		tyre.CFrame = chassis.CFrame * axle.C0
 		axle.Parent = tyre
 		tyre.Parent = car
 
@@ -326,9 +328,10 @@ function CarBuilder.build(
 	smoke.Parent = smokeAttachment
 
 	-- A real 3D car model (assets/Models/Car) replaces the greybox body if there is one.
-	local templates = ModelLibrary.list("Car")
-	if templates[1] then
-		CarBuilder.applyCustomBody(car, chassis, templates[1])
+	-- A model named "TeamCar" wins; otherwise the first one is used.
+	local template = ModelLibrary.find("Car", "TeamCar") or ModelLibrary.list("Car")[1]
+	if template then
+		CarBuilder.applyCustomBody(car, chassis, template, paint)
 	end
 
 	car.Parent = parent
@@ -339,10 +342,27 @@ end
 local GROUND_BELOW_CHASSIS = 2.2
 local CUSTOM_BODY_SIZE = Vector3.new(8, 0, 16.5) -- the space a custom model is scaled to fit (width, -, length)
 
+-- The closest part called `name` (or whose name starts with `prefix`) to `position`.
+local function nearest(car: Model, position: Vector3, match: (BasePart) -> boolean): BasePart?
+	local best, bestDistance = nil, math.huge
+	for _, part in car:GetChildren() do
+		if part:IsA("BasePart") and match(part) then
+			local distance = (part.Position - position).Magnitude
+			if distance < bestDistance then
+				best, bestDistance = part, distance
+			end
+		end
+	end
+	return best
+end
+
 -- Hide the greybox body and weld a cleaned copy of a real car model in its place.
 -- The greybox chassis, seats and doors stay (invisible) because the physics and the
 -- get-in/out system use them.
-function CarBuilder.applyCustomBody(car: Model, chassis: BasePart, template: Model)
+-- Parts of the model whose names start with "Door" are welded to the nearest greybox
+-- door, so they swing open with it; parts starting with "Wheel" are welded to the nearest
+-- greybox tyre, so they spin and steer. Parts named ..._Paint get the team colour.
+function CarBuilder.applyCustomBody(car: Model, chassis: BasePart, template: Model, paint: Color3?)
 	for _, part in car:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.Transparency = 1
@@ -355,10 +375,23 @@ function CarBuilder.applyCustomBody(car: Model, chassis: BasePart, template: Mod
 	customBody.Name = "CustomBody"
 	local ground = chassis.CFrame * CFrame.new(0, -GROUND_BELOW_CHASSIS, 0)
 	ModelLibrary.fitTo(customBody, ground, CUSTOM_BODY_SIZE, true, template)
+	if paint then
+		ModelLibrary.paint(customBody, paint)
+	end
 	for _, part in customBody:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.CollisionGroup = Config.CollisionGroups.Cars
-			weld(chassis, part)
+			local holder: BasePart = chassis
+			if string.sub(part.Name, 1, 4) == "Door" then
+				holder = nearest(car, part.Position, function(candidate)
+					return DOORS[candidate.Name] ~= nil
+				end) or chassis
+			elseif string.sub(part.Name, 1, 5) == "Wheel" then
+				holder = nearest(car, part.Position, function(candidate)
+					return candidate.Name == "Tyre"
+				end) or chassis
+			end
+			weld(holder, part)
 		end
 	end
 	customBody.Parent = car

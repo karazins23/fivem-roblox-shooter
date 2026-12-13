@@ -107,9 +107,18 @@ end
 
 -- Place a real model (from assets/Models) and its mirrored twin. `frame` is a point on
 -- the ground; the model is scaled to fit `fitSize` and centred there.
-local function twinModel(template: Model, frame: CFrame, fitSize: Vector3, alignLongSideToZ: boolean)
+local function twinModel(
+	template: Model,
+	frame: CFrame,
+	fitSize: Vector3,
+	alignLongSideToZ: boolean,
+	paint: Color3?
+)
 	for _, where in { frame, MIRROR * frame } do
 		local copy = ModelLibrary.cleanCopy(template, true)
+		if paint then
+			ModelLibrary.paint(copy, paint)
+		end
 		ModelLibrary.fitTo(copy, where, fitSize, alignLongSideToZ, template)
 		copy.Parent = mapFolder
 	end
@@ -149,6 +158,11 @@ end
 
 local function barrier(base: CFrame, x: number, z: number, turned: boolean)
 	local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+	local template = ModelLibrary.list("Barriers")[1]
+	if template then
+		twinModel(template, base * CFrame.new(x, CURB, z) * rotation, Vector3.new(10, 0, 10), false)
+		return
+	end
 	twin(
 		"Barrier",
 		Vector3.new(10, 3, 1.5),
@@ -411,12 +425,12 @@ end
 -- A parked car on the street: solid cover you can hide behind (it doesn't move).
 local function parkedCar(base: CFrame, x: number, z: number, rotation: number, rng: Random)
 	local cf = base * CFrame.new(x, 0, z) * CFrame.Angles(0, rotation, 0)
+	local paint = PARKED_COLORS[rng:NextInteger(1, #PARKED_COLORS)]
 	local template = pick(ModelLibrary.list("Car"), rng)
 	if template then
-		twinModel(template, cf, Vector3.new(7.5, 0, 15.5), true)
+		twinModel(template, cf, Vector3.new(7.5, 0, 15.5), true, paint)
 		return
 	end
-	local paint = PARKED_COLORS[rng:NextInteger(1, #PARKED_COLORS)]
 	twin(
 		"ParkedCarBody",
 		Vector3.new(6.5, 2.4, 14),
@@ -454,8 +468,17 @@ end
 
 -- Street lights on two corners of a block, and a few cars parked along its curbs.
 local function streetFurniture(base: CFrame, rng: Random, withParkedCars: boolean)
+	local lightTemplate = ModelLibrary.list("StreetLights")[1]
 	for _, corner in { Vector2.new(-1, -1), Vector2.new(1, 1) } do
 		local x, z = corner.X * (BLOCK / 2 - 2), corner.Y * (BLOCK / 2 - 2)
+		if lightTemplate then
+			-- the model's arm points forward, so face it out over the road; the model is
+			-- centred on its bounding box, so move it out a little to keep the pole on the corner
+			local outward = Vector3.new(corner.X, 0, corner.Y).Unit
+			local at = Vector3.new(x, CURB, z) + outward * 3
+			twinModel(lightTemplate, base * CFrame.lookAt(at, at + outward), Vector3.new(30, 19, 30), false)
+			continue
+		end
 		twin(
 			"LampPost",
 			Vector3.new(18, 0.8, 0.8),
