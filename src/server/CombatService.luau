@@ -3,7 +3,7 @@
 	Handles guns on the server. The server is the boss ("server authoritative"):
 
 	1. The client says "I fired this gun from here, in this direction, and I think I hit this part".
-	2. The server checks the claim: are you alive, is the round live, do you have ammo,
+	2. The server checks the claim: are you alive, not driving, is the round live, do you have ammo,
 	   are you shooting too fast, did the shot really start at your head, does the
 	   direction point at the hit, is there a wall in the way, is it in range.
 	3. Only if every check passes does the server deal damage.
@@ -20,6 +20,7 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local WeaponsModule = require(ReplicatedStorage.Shared.Weapons)
 local GameState = require(script.Parent.GameState)
 local RankedService = require(script.Parent.RankedService)
+local VehicleService = require(script.Parent.VehicleService)
 
 local Weapons = WeaponsModule.List
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -29,6 +30,7 @@ local MAX_ORIGIN_DISTANCE = 10 -- shot origin must be this close to your head (s
 local MAX_TARGET_DRIFT = 8 -- hit point must be this close to where the server sees the target
 local MIN_DIRECTION_DOT = 0.97 -- the hit must be roughly along the direction you fired
 local FIRE_RATE_TOLERANCE = 0.75 -- allow shots a bit faster than the real rate (network bunching)
+local LAG_SECONDS = 0.3 -- extra room for fast-moving shooters/targets: speed * this many seconds
 
 local CombatService = {}
 
@@ -160,16 +162,25 @@ local function onReload(player: Player)
 end
 
 -- Is there map geometry (walls, cover, cars) between two points?
-local function isBlocked(from: Vector3, to: Vector3): boolean
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
+-- `ignoreCars` are cars that don't count (the one you sit in, the one you shot at).
+local function isBlocked(from: Vector3, to: Vector3, ignoreCars: { Model }): boolean
 	local include = {}
-	for _, name in { "Map", "Cars", "Baseplate" } do
+	for _, name in { "Map", "Baseplate" } do
 		local thing = workspace:FindFirstChild(name)
 		if thing then
 			table.insert(include, thing)
 		end
 	end
+	local cars = workspace:FindFirstChild("Cars")
+	if cars then
+		for _, car in cars:GetChildren() do
+			if not table.find(ignoreCars, car) then
+				table.insert(include, car)
+			end
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = include
 	local offset = to - from
 	local result = workspace:Raycast(from, offset * 0.98, params) -- stop just short of the target's surface
@@ -200,9 +211,15 @@ local function onFire(
 	local loadout = loadouts[player]
 	local character = player.Character
 	local humanoid = getAliveHumanoid(character)
-	if not loadout or not humanoid or humanoid.SeatPart ~= nil then
+	if not loadout or not humanoid then
 		return
 	end
+	-- Passengers can shoot out of cars, drivers can't.
+	local seat = humanoid.SeatPart
+	if seat and seat:IsA("VehicleSeat") then
+		return
+	end
+	local shooterCar = VehicleService.getCarFromPart(seat)
 	if not character:GetAttribute("InRound") then
 		return -- spectators in the lobby can't shoot
 	end
@@ -221,7 +238,12 @@ local function onFire(
 
 	-- 3. Did the shot start at their head?
 	local head = character:FindFirstChild("Head") :: BasePart?
-	if not head or (head.Position - origin).Magnitude > MAX_ORIGIN_DISTANCE then
+	-- (People in fast cars move a lot between their screen and the server, so allow more.)
+	local originAllowance = MAX_ORIGIN_DISTANCE
+	if seat then
+		originAllowance += seat.AssemblyLinearVelocity.Magnitude * LAG_SECONDS
+	end
+	if not head or (head.Position - origin).Magnitude > originAllowance then
 		return
 	end
 
@@ -237,21 +259,13 @@ local function onFire(
 		else origin + direction * weapon.range
 	for _, other in Players:GetPlayers() do
 		if other ~= player then
-			Remotes.ShotFx:FireClient(other, character, origin, endPoint)
+			Remotes.ShotFx:FireClient(other, character, origin, endPoint, typeof(hitPosition) == "Vector3")
 		end
 	end
 
 	-- 4. Validate the hit, if they claim one.
 	if typeof(hitPart) ~= "Instance" or not hitPart:IsA("BasePart") or typeof(hitPosition) ~= "Vector3" then
 		return
-	end
-	local targetModel = hitPart:FindFirstAncestorOfClass("Model")
-	local targetHumanoid = getAliveHumanoid(targetModel)
-	if not targetModel or not targetHumanoid or targetModel == character then
-		return
-	end
-	if teamOf(targetModel) == (player.Team and player.Team.Name) then
-		return -- no friendly fire
 	end
 	local toHit = hitPosition - origin
 	if toHit.Magnitude > weapon.range + 5 then
@@ -260,10 +274,42 @@ local function onFire(
 	if toHit.Magnitude > 1 and direction:Dot(toHit.Unit) < MIN_DIRECTION_DOT then
 		return
 	end
-	if (hitPart.Position - hitPosition).Magnitude > hitPart.Size.Magnitude / 2 + MAX_TARGET_DRIFT then
+	local drift = MAX_TARGET_DRIFT + hitPart.AssemblyLinearVelocity.Magnitude * LAG_SECONDS
+	if (hitPart.Position - hitPosition).Magnitude > hitPart.Size.Magnitude / 2 + drift then
 		return
 	end
-	if isBlocked(origin, hitPosition) then
+	local ignoreCars = {}
+	if shooterCar then
+		table.insert(ignoreCars, shooterCar)
+	end
+
+	-- 4a. Shot a car?
+	local hitCar = VehicleService.getCarFromPart(hitPart)
+	if hitCar and hitCar ~= shooterCar and not hitPart:IsA("Seat") and not hitPart:IsA("VehicleSeat") then
+		table.insert(ignoreCars, hitCar)
+		if not isBlocked(origin, hitPosition, ignoreCars) then
+			local broke = VehicleService.damageCar(hitCar, weapon.damage * Config.Car.bulletDamageMultiplier)
+			Remotes.HitConfirm:FireClient(player, false, broke)
+		end
+		return
+	end
+
+	-- 4b. Shot a person?
+	local targetModel = hitPart:FindFirstAncestorOfClass("Model")
+	local targetHumanoid = getAliveHumanoid(targetModel)
+	if not targetModel or not targetHumanoid or targetModel == character then
+		return
+	end
+	if teamOf(targetModel) == (player.Team and player.Team.Name) then
+		return -- no friendly fire
+	end
+	-- A target sitting in a car: that car shouldn't block the shot at them.
+	local targetSeat = targetHumanoid.SeatPart
+	local targetCar = VehicleService.getCarFromPart(targetSeat)
+	if targetCar then
+		table.insert(ignoreCars, targetCar)
+	end
+	if isBlocked(origin, hitPosition, ignoreCars) then
 		return
 	end
 

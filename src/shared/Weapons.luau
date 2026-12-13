@@ -5,7 +5,9 @@
 
 	fireInterval = seconds between shots (60 / rounds per minute)
 	spread       = how far bullets can stray, in degrees (hip fire)
-	aimSpread    = spread while aiming down sights (right mouse)
+	aimSpread    = spread while aiming (right mouse)
+	bloom        = extra spread added per shot while you keep firing (recovers when you stop)
+	recoil       = how far the camera kicks up per shot, in degrees
 ]]
 
 export type Weapon = {
@@ -20,6 +22,9 @@ export type Weapon = {
 	range: number,
 	spread: number,
 	aimSpread: number,
+	bloom: number,
+	maxBloom: number,
+	recoil: number,
 	gunSize: Vector3,
 	key: Enum.KeyCode,
 }
@@ -35,8 +40,11 @@ local Weapons: { [string]: Weapon } = {
 		reserveAmmo = 90,
 		reloadTime = 2.2,
 		range = 500,
-		spread = 2.0,
-		aimSpread = 0.5,
+		spread = 3.0,
+		aimSpread = 0.4,
+		bloom = 0.25,
+		maxBloom = 2.5,
+		recoil = 0.45,
 		gunSize = Vector3.new(0.3, 0.6, 3),
 		key = Enum.KeyCode.One,
 	},
@@ -50,8 +58,11 @@ local Weapons: { [string]: Weapon } = {
 		reserveAmmo = 48,
 		reloadTime = 1.5,
 		range = 300,
-		spread = 1.2,
+		spread = 2.0,
 		aimSpread = 0.3,
+		bloom = 0.5,
+		maxBloom = 2,
+		recoil = 1.1,
 		gunSize = Vector3.new(0.25, 0.5, 1.2),
 		key = Enum.KeyCode.Two,
 	},

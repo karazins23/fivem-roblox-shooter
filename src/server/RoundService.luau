@@ -3,12 +3,12 @@
 	The match loop. One match = rounds until a team wins Config.ROUNDS_TO_WIN.
 
 	Each round:
-	  1. PullUp:   every player spawns sitting in their team's car. The cars drive
-	               in from opposite ends of the map. You can't shoot or get out yet.
-	  2. Live:     the cars arrive. Press Space to hop out (or you get pushed out after
-	               Config.HOPOUT_WINDOW). Last team standing wins the round. If time
-	               runs out, the team with more players alive wins.
-	  3. RoundEnd: short pause, cars and bodies are cleaned up.
+	  1. Prep:     everyone spawns on foot in their team's garage next to 3 cars.
+	               Press F to get in. No shooting or driving yet.
+	  2. Live:     drive around the city, find the other team, hop out and fight.
+	               One life each. Last team standing wins the round. If time runs out,
+	               the team with more players alive (then more total health) wins.
+	  3. RoundEnd: short pause, then cars and bodies are cleaned up.
 	Dead players respawn in the lobby above the map and watch until the next round.
 ]]
 
@@ -18,7 +18,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local GameState = require(script.Parent.GameState)
 local TeamService = require(script.Parent.TeamService)
-local CarBuilder = require(script.Parent.CarBuilder)
+local VehicleService = require(script.Parent.VehicleService)
 local CombatService = require(script.Parent.CombatService)
 local RankedService = require(script.Parent.RankedService)
 local Dummies = require(script.Parent.Dummies)
@@ -106,8 +106,21 @@ local function addTeamVest(character: Model, color: Color3)
 	vest.Parent = character
 end
 
--- Spawn a player for this round and seat them in `seat`.
-local function spawnIntoSeat(player: Player, teamColor: Color3, seat: Seat): Model?
+-- Physics groups: cars and people pass through each other (no running people over).
+local function setCharacterCollisionGroup(character: Model)
+	local function apply(part: Instance)
+		if part:IsA("BasePart") then
+			part.CollisionGroup = Config.CollisionGroups.Characters
+		end
+	end
+	for _, part in character:GetDescendants() do
+		apply(part)
+	end
+	character.DescendantAdded:Connect(apply)
+end
+
+-- Spawn a player on foot for this round at `spawnCFrame`.
+local function spawnForRound(player: Player, teamColor: Color3, spawnCFrame: CFrame): Model?
 	player:LoadCharacter()
 	local character = player.Character
 	if not character then
@@ -119,7 +132,11 @@ local function spawnIntoSeat(player: Player, teamColor: Color3, seat: Seat): Mod
 	end
 	humanoid.MaxHealth = Config.MAX_HEALTH
 	humanoid.Health = Config.MAX_HEALTH
-	character:SetAttribute("InRound", true) -- lobby characters can't shoot
+	humanoid.UseJumpPower = false
+	humanoid.JumpHeight = Config.JUMP_HEIGHT
+	-- Teammates' names show through walls, enemies' names don't.
+	humanoid.NameOcclusion = Enum.NameOcclusion.EnemyOcclusion
+	character:SetAttribute("InRound", true) -- lobby characters can't shoot or use cars
 	-- Competitive: no slow health regeneration (Roblox adds a "Health" script by default).
 	local regen = character:FindFirstChild("Health")
 	if regen and regen:IsA("Script") then
@@ -138,97 +155,37 @@ local function spawnIntoSeat(player: Player, teamColor: Color3, seat: Seat): Mod
 		end)
 	end)
 
-	character:PivotTo(seat.CFrame * CFrame.new(0, 2, 0))
-	seat:Sit(humanoid)
+	character:PivotTo(spawnCFrame)
 	return character
 end
 
--- Keeps riders in their seats while driving, and moves them to the door when they hop out.
-local function watchSeats(car: Model, seats: { Seat }): () -> ()
-	local connections = {}
-	for _, seat in seats do
-		local rider: Humanoid? = seat.Occupant
-		table.insert(
-			connections,
-			seat:GetPropertyChangedSignal("Occupant"):Connect(function()
-				local newRider = seat.Occupant
-				if newRider then
-					rider = newRider
-					return
-				end
-				local leaving = rider
-				if not leaving or leaving.Health <= 0 or not leaving.Parent then
-					return
-				end
-				if GameState.get("Phase") == Phase.PullUp then
-					-- Tried to jump out while driving: put them back.
-					task.defer(function()
-						if leaving.Parent and leaving.Health > 0 and seat.Occupant == nil then
-							seat:Sit(leaving)
-						end
-					end)
-				else
-					-- Hopped out: place them beside the car door.
-					seat.Disabled = true
-					rider = nil
-					local character = leaving.Parent :: Model
-					local exit = CarBuilder.exitCFrame(car, seat)
-					task.defer(function()
-						character:PivotTo(exit)
-					end)
-				end
-			end)
-		)
-	end
-	return function()
-		for _, connection in connections do
-			connection:Disconnect()
-		end
-	end
-end
-
-local function ejectAll(seats: { Seat })
-	for _, seat in seats do
-		local weld = seat:FindFirstChild("SeatWeld")
-		if weld then
-			weld:Destroy() -- standing up; watchSeats moves them to the door
-		end
-		seat.Disabled = true
-	end
-end
-
 local function runRound(roundNumber: number): string?
-	clearFolder("Cars")
+	VehicleService.clearCars()
 	clearFolder("Dummies")
 	fighters = {}
 
 	GameState.set("Round", roundNumber)
-	GameState.setPhase(Phase.PullUp, "Round " .. roundNumber .. " - pulling up", Config.PULLUP_TIME)
+	GameState.setPhase(Phase.Prep, "Round " .. roundNumber .. " - get in your cars! (F)", Config.PREP_TIME)
 
-	-- Build cars and seat everyone (all at the same time, so nobody waits on anybody).
-	local cars = {}
+	-- Park the cars and spawn everyone on foot in their garage (all at once).
 	local pending = 0
 	for _, info in Config.Teams do
 		fighters[info.name] = {}
-		local startCFrame = CFrame.lookAt(info.start, info.drop)
-		local car, seats =
-			CarBuilder.build(info.name .. "Car", info.color.Color, startCFrame, getFolder("Cars"))
-		table.insert(cars, { info = info, car = car, seats = seats })
-
+		VehicleService.spawnTeamCars(info)
 		for index, player in TeamService.getPlayers(info.name) do
-			local seat = seats[index]
-			if seat then
-				pending += 1
-				task.spawn(function()
-					local ok, character = pcall(spawnIntoSeat, player, info.color.Color, seat)
-					if ok and character then
-						table.insert(fighters[info.name], character)
-					elseif not ok then
-						warn("Could not spawn " .. player.Name .. ": " .. tostring(character))
-					end
-					pending -= 1
-				end)
-			end
+			-- line players up behind the cars, facing them
+			local sideways = (index - (Config.TEAM_SIZE + 1) / 2) * 6
+			local spawnCFrame = info.garage * CFrame.new(sideways, 3.5, 16)
+			pending += 1
+			task.spawn(function()
+				local ok, character = pcall(spawnForRound, player, info.color.Color, spawnCFrame)
+				if ok and character then
+					table.insert(fighters[info.name], character)
+				elseif not ok then
+					warn("Could not spawn " .. player.Name .. ": " .. tostring(character))
+				end
+				pending -= 1
+			end)
 		end
 	end
 	local waited = 0
@@ -236,31 +193,13 @@ local function runRound(roundNumber: number): string?
 		waited += task.wait()
 	end
 
-	-- Drive!
-	local stopWatching = {}
-	for _, entry in cars do
-		table.insert(stopWatching, watchSeats(entry.car, entry.seats))
-	end
-	GameState.setPhase(Phase.PullUp, "Round " .. roundNumber .. " - pulling up", Config.PULLUP_TIME)
-	for index, entry in cars do
-		local dropCFrame =
-			CFrame.lookAt(entry.info.drop, entry.info.drop + (entry.info.drop - entry.info.start).Unit)
-		if index < #cars then
-			task.spawn(CarBuilder.driveTo, entry.car, dropCFrame, Config.PULLUP_TIME)
-		else
-			CarBuilder.driveTo(entry.car, dropCFrame, Config.PULLUP_TIME) -- wait on the last one
-		end
-	end
-
 	-- Teams with nobody on them get target dummies (for solo testing).
 	for _, info in Config.Teams do
 		if #fighters[info.name] == 0 and Config.SOLO_DUMMIES > 0 then
-			local facing = (info.drop - info.start).Unit
 			fighters[info.name] = Dummies.spawn(
 				info.name,
 				info.color.Color,
-				info.drop,
-				facing,
+				info.garage,
 				Config.SOLO_DUMMIES,
 				Config.MAX_HEALTH,
 				getFolder("Dummies")
@@ -268,13 +207,13 @@ local function runRound(roundNumber: number): string?
 		end
 	end
 
-	-- Arrived. Fight!
-	GameState.setPhase(Phase.Live, "HOP OUT!", Config.ROUND_TIME)
-	task.delay(Config.HOPOUT_WINDOW, function()
-		for _, entry in cars do
-			ejectAll(entry.seats)
-		end
-		if GameState.get("Phase") == Phase.Live then
+	GameState.setPhase(Phase.Prep, "Round " .. roundNumber .. " - get in your cars! (F)", Config.PREP_TIME)
+	task.wait(Config.PREP_TIME)
+
+	-- Fight!
+	GameState.setPhase(Phase.Live, "GO! Find them and hop out", Config.ROUND_TIME)
+	task.delay(3, function()
+		if GameState.get("Phase") == Phase.Live and GameState.get("Round") == roundNumber then
 			GameState.set("Banner", "")
 		end
 	end)
@@ -286,15 +225,6 @@ local function runRound(roundNumber: number): string?
 			break
 		end
 		task.wait(0.2)
-	end
-	-- Make sure the hop-out eject has happened before we stop watching the seats.
-	local hopOutDone = roundEnds - Config.ROUND_TIME + Config.HOPOUT_WINDOW + 0.1
-	local waitLeft = hopOutDone - workspace:GetServerTimeNow()
-	if waitLeft > 0 then
-		task.wait(waitLeft)
-	end
-	for _, stop in stopWatching do
-		stop()
 	end
 
 	-- Who won?
@@ -365,7 +295,7 @@ local function runMatch()
 		banner ..= string.format("  (Elo: Blue %+d, Red %+d)", blueChange, redChange)
 	end
 	GameState.setPhase(Phase.MatchEnd, banner, Config.MATCH_END_TIME)
-	clearFolder("Cars")
+	VehicleService.clearCars()
 	clearFolder("Dummies")
 	for _, player in Players:GetPlayers() do
 		task.spawn(spawnInLobby, player)
@@ -375,8 +305,7 @@ local function runMatch()
 end
 
 local function onPlayerAdded(player: Player)
-	player.CameraMinZoomDistance = Config.CAMERA_DISTANCE
-	player.CameraMaxZoomDistance = Config.CAMERA_DISTANCE
+	player.CharacterAdded:Connect(setCharacterCollisionGroup)
 	if matchRunning then
 		TeamService.placeLateJoiner(player)
 	end
@@ -384,7 +313,6 @@ local function onPlayerAdded(player: Player)
 end
 
 function RoundService.start()
-	getFolder("Cars")
 	getFolder("Dummies")
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	for _, player in Players:GetPlayers() do

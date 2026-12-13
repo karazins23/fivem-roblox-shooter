@@ -1,185 +1,343 @@
 --[[
 	MapBuilder
-	Builds the greybox map out of plain parts when the server starts.
+	Builds a greybox city out of plain parts when the server starts.
 	Greybox = simple blocks, so we can test how the map plays before making it pretty.
 
-	Layout (seen from above, Blue drives in from the left, Red from the right):
+	The city is a 6 x 6 grid of blocks with streets between them. Each block is one of:
+	  - City:   buildings with alleys between them
+	  - Lot:    open parking / industrial yard with containers and crates (good hopout spots)
+	  - Park:   grass, trees and low hedges
+	  - Garage: a team's starting area (two opposite corners)
 
-	    +--------------------------------------------+
-	    |              [crates]   [wall]        Red  ====== Red road
-	    |     [container]       [ BUILDING ]   drop  |
-	    |  Blue                       [container]    |
-	====== drop       [wall]   [crates]              |
-	    +--------------------------------------------+
-
-	Every piece of cover in COVER is copied to the other side, mirrored through the
-	middle, so both teams get the same map.
+	The layout is random but fixed (same seed every time), and point-symmetric:
+	every block has a twin on the opposite side of the map, rotated 180 degrees,
+	so both teams get the same map. Change MAP_SEED for a different city.
 ]]
 
 local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
 
 local MapBuilder = {}
 
-local ARENA_HALF_X = 110
-local ARENA_HALF_Z = 80
-local WALL_HEIGHT = 14
-local ROAD_WIDTH = 14
+local MAP_SEED = 7
+local GRID = 6 -- blocks per side
+local BLOCK = 120 -- block size (studs)
+local STREET = 36 -- street width
+local SPAN = GRID * BLOCK + (GRID + 1) * STREET -- whole map width
+local HALF = SPAN / 2
+local CURB = 0.5 -- sidewalk height
+local WALL_HEIGHT = 40
 
--- Cover for one half of the map: { size, position }. Positions are the centre of the block.
-local COVER = {
-	{ Vector3.new(6, 6, 6), Vector3.new(-55, 3, -28) },
-	{ Vector3.new(6, 6, 6), Vector3.new(-49, 3, -24) },
-	{ Vector3.new(20, 8, 8), Vector3.new(-30, 4, -62) }, -- shipping container
-	{ Vector3.new(20, 4, 2), Vector3.new(-45, 2, 15) }, -- low wall
-	{ Vector3.new(8, 8, 20), Vector3.new(-75, 4, 20) }, -- shipping container
-	{ Vector3.new(6, 6, 6), Vector3.new(-20, 3, -25) },
-	{ Vector3.new(4, 10, 4), Vector3.new(-25, 5, 40) }, -- pillar
-	{ Vector3.new(12, 3, 1.5), Vector3.new(-92, 1.5, -28) }, -- barrier near Blue's drop
-	{ Vector3.new(10, 6, 10), Vector3.new(-60, 3, 55) },
-	{ Vector3.new(14, 4, 2), Vector3.new(-80, 2, -70) },
+local MIRROR = CFrame.Angles(0, math.pi, 0) -- turns a position into its twin on the other side
+
+local PALETTE = {
+	Color3.fromRGB(176, 168, 150),
+	Color3.fromRGB(150, 140, 130),
+	Color3.fromRGB(120, 125, 135),
+	Color3.fromRGB(190, 180, 160),
+	Color3.fromRGB(140, 110, 95),
+	Color3.fromRGB(105, 110, 115),
+	Color3.fromRGB(200, 190, 175),
+}
+local CONTAINER_COLORS = {
+	Color3.fromRGB(160, 60, 45),
+	Color3.fromRGB(45, 90, 140),
+	Color3.fromRGB(60, 120, 70),
+	Color3.fromRGB(190, 140, 40),
 }
 
+local mapFolder: Folder
+
 local function makePart(
-	parent: Instance,
 	name: string,
 	size: Vector3,
-	position: Vector3,
+	cframe: CFrame,
 	color: Color3,
-	material: Enum.Material?
-)
+	material: Enum.Material?,
+	shape: Enum.PartType?
+): Part
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Anchored = true
 	part.Size = size
-	part.Position = position
+	part.CFrame = cframe
 	part.Color = color
 	part.Material = material or Enum.Material.SmoothPlastic
+	if shape then
+		part.Shape = shape
+	end
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
-	part.Parent = parent
+	part.Parent = mapFolder
 	return part
 end
 
--- A wall along X or Z from `a` to `b` (only one axis changes).
-local function wall(parent: Instance, fromPos: Vector3, toPos: Vector3)
-	local mid = (fromPos + toPos) / 2
-	local length = (toPos - fromPos).Magnitude
-	local alongX = math.abs(toPos.X - fromPos.X) > 0
-	local size = if alongX then Vector3.new(length, WALL_HEIGHT, 2) else Vector3.new(2, WALL_HEIGHT, length)
-	makePart(
-		parent,
-		"Wall",
-		size,
-		mid + Vector3.new(0, WALL_HEIGHT / 2, 0),
-		Color3.fromRGB(120, 120, 125),
+-- Make a part and its mirrored twin.
+local function twin(
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material?,
+	shape: Enum.PartType?
+)
+	makePart(name, size, cframe, color, material, shape)
+	makePart(name, size, MIRROR * cframe, color, material, shape)
+end
+
+local function blockCenter(i: number, j: number): Vector3
+	local function axis(n: number)
+		return -HALF + STREET + BLOCK / 2 + n * (BLOCK + STREET)
+	end
+	return Vector3.new(axis(i), 0, axis(j))
+end
+
+-- Small pieces of cover, placed relative to a block's centre ---------------------------------
+
+local function crate(base: CFrame, x: number, z: number, size: number?)
+	local s = size or 5
+	twin(
+		"Crate",
+		Vector3.new(s, s, s),
+		base * CFrame.new(x, CURB + s / 2, z),
+		Color3.fromRGB(170, 125, 70),
+		Enum.Material.WoodPlanks
+	)
+end
+
+local function container(base: CFrame, x: number, z: number, turned: boolean, rng: Random)
+	local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+	local color = CONTAINER_COLORS[rng:NextInteger(1, #CONTAINER_COLORS)]
+	twin(
+		"Container",
+		Vector3.new(8, 8.5, 20),
+		base * CFrame.new(x, CURB + 4.25, z) * rotation,
+		color,
+		Enum.Material.DiamondPlate
+	)
+end
+
+local function barrier(base: CFrame, x: number, z: number, turned: boolean)
+	local rotation = if turned then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+	twin(
+		"Barrier",
+		Vector3.new(10, 3, 1.5),
+		base * CFrame.new(x, CURB + 1.5, z) * rotation,
+		Color3.fromRGB(200, 200, 195),
 		Enum.Material.Concrete
 	)
 end
 
-function MapBuilder.build()
-	local old = workspace:FindFirstChild("Map")
-	if old then
-		old:Destroy()
-	end
+local function tree(base: CFrame, x: number, z: number, rng: Random)
+	local height = rng:NextNumber(10, 16)
+	twin(
+		"TreeTrunk",
+		Vector3.new(height, 1.6, 1.6),
+		base * CFrame.new(x, CURB + height / 2, z) * CFrame.Angles(0, 0, math.pi / 2),
+		Color3.fromRGB(100, 75, 50),
+		Enum.Material.Wood,
+		Enum.PartType.Cylinder
+	)
+	local leaves = rng:NextNumber(9, 13)
+	twin(
+		"TreeLeaves",
+		Vector3.new(leaves, leaves, leaves),
+		base * CFrame.new(x, CURB + height + leaves / 3, z),
+		Color3.fromRGB(70, 120, 60),
+		Enum.Material.Grass,
+		Enum.PartType.Ball
+	)
+end
 
-	-- Studio's Baseplate template comes with its own SpawnLocation in the middle of the map.
-	-- Remove it so everyone spawns in our lobby instead.
-	for _, child in workspace:GetChildren() do
-		if child:IsA("SpawnLocation") then
-			child:Destroy()
+-- Block types --------------------------------------------------------------------------------
+
+local function sidewalk(base: CFrame, color: Color3, material: Enum.Material)
+	twin("Ground", Vector3.new(BLOCK, CURB, BLOCK), base * CFrame.new(0, CURB / 2, 0), color, material)
+end
+
+local function cityBlock(base: CFrame, rng: Random)
+	sidewalk(base, Color3.fromRGB(165, 165, 160), Enum.Material.Concrete)
+	-- 2 x 2 lots with a 12 stud alley cross in the middle
+	for _, lx in { -33, 33 } do
+		for _, lz in { -33, 33 } do
+			if rng:NextNumber() < 0.75 then
+				local width = rng:NextNumber(34, 50)
+				local depth = rng:NextNumber(34, 50)
+				local height = rng:NextNumber(22, 85)
+				local x = lx + rng:NextNumber(-2, 2)
+				local z = lz + rng:NextNumber(-2, 2)
+				twin(
+					"Building",
+					Vector3.new(width, height, depth),
+					base * CFrame.new(x, CURB + height / 2, z),
+					PALETTE[rng:NextInteger(1, #PALETTE)],
+					Enum.Material.Concrete
+				)
+			else
+				-- empty lot: a few crates and a barrier
+				crate(base, lx - 6, lz + 4)
+				crate(base, lx - 1, lz + 6)
+				crate(base, lx + 8, lz - 8, 4)
+				barrier(base, lx, lz - 14, false)
+			end
 		end
 	end
+	-- something to hide behind in the alleys
+	crate(base, rng:NextNumber(-4, 4), rng:NextNumber(-40, 40), 4)
+	crate(base, rng:NextNumber(-40, 40), rng:NextNumber(-4, 4), 4)
+end
 
-	local map = Instance.new("Folder")
-	map.Name = "Map"
-	map.Parent = workspace
-
-	-- Arena floor (sits just on top of the Baseplate)
-	makePart(
-		map,
-		"ArenaFloor",
-		Vector3.new(ARENA_HALF_X * 2, 0.2, ARENA_HALF_Z * 2),
-		Vector3.new(0, 0.1, 0),
-		Color3.fromRGB(150, 150, 140),
-		Enum.Material.Concrete
-	)
-
-	-- Roads: one for each team, from far outside the arena to its drop point
-	local blue, red = Config.Teams[1], Config.Teams[2]
-	for _, info in { blue, red } do
-		local roadStart = info.start + (info.start - info.drop).Unit * 20
-		local roadEnd = info.drop + (info.drop - info.start).Unit * 15
-		local mid = (roadStart + roadEnd) / 2
-		local length = math.abs(roadEnd.X - roadStart.X)
-		makePart(
-			map,
-			info.name .. "Road",
-			Vector3.new(length, 0.3, ROAD_WIDTH),
-			Vector3.new(mid.X, 0.15, mid.Z),
-			Color3.fromRGB(45, 45, 48),
-			Enum.Material.Asphalt
-		)
-		-- Drop zone marker in the team's colour
-		local marker = makePart(
-			map,
-			info.name .. "DropZone",
-			Vector3.new(18, 0.35, ROAD_WIDTH),
-			Vector3.new(info.drop.X, 0.2, info.drop.Z),
-			info.color.Color,
-			Enum.Material.SmoothPlastic
-		)
-		marker.Transparency = 0.5
-	end
-
-	-- Perimeter walls, with a gap where each road comes in
-	local hx, hz = ARENA_HALF_X, ARENA_HALF_Z
-	local gap = ROAD_WIDTH / 2
-	wall(map, Vector3.new(-hx, 0, -hz), Vector3.new(hx, 0, -hz)) -- north
-	wall(map, Vector3.new(-hx, 0, hz), Vector3.new(hx, 0, hz)) -- south
-	-- west wall, gap at Blue's road
-	wall(map, Vector3.new(-hx, 0, -hz), Vector3.new(-hx, 0, blue.drop.Z - gap))
-	wall(map, Vector3.new(-hx, 0, blue.drop.Z + gap), Vector3.new(-hx, 0, hz))
-	-- east wall, gap at Red's road
-	wall(map, Vector3.new(hx, 0, -hz), Vector3.new(hx, 0, red.drop.Z - gap))
-	wall(map, Vector3.new(hx, 0, red.drop.Z + gap), Vector3.new(hx, 0, hz))
-
-	-- Middle building (one solid block for now)
-	makePart(
-		map,
-		"Building",
-		Vector3.new(24, 12, 24),
-		Vector3.new(0, 6, 0),
-		Color3.fromRGB(170, 160, 140),
+local function lotBlock(base: CFrame, rng: Random)
+	sidewalk(base, Color3.fromRGB(70, 70, 72), Enum.Material.Asphalt)
+	-- a small shop in one corner
+	local cornerX = if rng:NextNumber() < 0.5 then -40 else 40
+	local cornerZ = if rng:NextNumber() < 0.5 then -40 else 40
+	twin(
+		"Shop",
+		Vector3.new(26, 14, 22),
+		base * CFrame.new(cornerX, CURB + 7, cornerZ),
+		PALETTE[rng:NextInteger(1, #PALETTE)],
 		Enum.Material.Brick
 	)
-
-	-- Cover, mirrored through the middle so both sides match
-	local coverColor = Color3.fromRGB(190, 140, 70)
-	for _, item in COVER do
-		local size, pos = item[1], item[2]
-		makePart(map, "Cover", size, pos, coverColor, Enum.Material.WoodPlanks)
-		makePart(map, "Cover", size, Vector3.new(-pos.X, pos.Y, -pos.Z), coverColor, Enum.Material.WoodPlanks)
+	-- containers, crates and barriers scattered around the yard
+	for _ = 1, rng:NextInteger(2, 3) do
+		container(
+			base,
+			rng:NextNumber(-30, 30) - cornerX * 0.3,
+			rng:NextNumber(-30, 30) - cornerZ * 0.3,
+			rng:NextNumber() < 0.5,
+			rng
+		)
 	end
+	for _ = 1, rng:NextInteger(3, 5) do
+		crate(base, rng:NextNumber(-45, 45), rng:NextNumber(-45, 45))
+	end
+	for _ = 1, rng:NextInteger(2, 3) do
+		barrier(base, rng:NextNumber(-45, 45), rng:NextNumber(-45, 45), rng:NextNumber() < 0.5)
+	end
+end
 
-	-- A spawn spot for anyone not in a round (spectators). High above the middle.
-	local lobby = makePart(
-		map,
-		"Lobby",
-		Vector3.new(30, 1, 30),
-		Vector3.new(0, 80, 0),
+local function parkBlock(base: CFrame, rng: Random)
+	sidewalk(base, Color3.fromRGB(85, 140, 70), Enum.Material.Grass)
+	for _ = 1, rng:NextInteger(6, 9) do
+		tree(base, rng:NextNumber(-48, 48), rng:NextNumber(-48, 48), rng)
+	end
+	for _ = 1, rng:NextInteger(3, 4) do
+		local turned = rng:NextNumber() < 0.5
+		local size = if turned then Vector3.new(2.5, 3, 18) else Vector3.new(18, 3, 2.5)
+		twin(
+			"Hedge",
+			size,
+			base * CFrame.new(rng:NextNumber(-40, 40), CURB + 1.5, rng:NextNumber(-40, 40)),
+			Color3.fromRGB(55, 100, 50),
+			Enum.Material.Grass
+		)
+	end
+	twin(
+		"Fountain",
+		Vector3.new(4, 16, 16),
+		base * CFrame.new(0, CURB + 2, 0) * CFrame.Angles(0, 0, math.pi / 2),
+		Color3.fromRGB(180, 180, 175),
+		Enum.Material.Concrete,
+		Enum.PartType.Cylinder
+	)
+end
+
+-- The team garage. `garage` is Config's garage CFrame (cars face its LookVector).
+local function garageBlock(base: CFrame, garage: CFrame)
+	sidewalk(base, Color3.fromRGB(80, 80, 85), Enum.Material.Concrete)
+	-- back wall behind the players, roof over the cars
+	twin(
+		"GarageWall",
+		Vector3.new(60, 18, 2),
+		garage * CFrame.new(0, 9, 30),
+		Color3.fromRGB(110, 110, 120),
+		Enum.Material.Concrete
+	)
+	twin(
+		"GarageRoof",
+		Vector3.new(62, 1, 46),
+		garage * CFrame.new(0, 18.5, 8),
 		Color3.fromRGB(90, 90, 100),
 		Enum.Material.Metal
 	)
-	lobby.Transparency = 0.3
+	for _, x in { -30, 30 } do
+		for _, z in { -14, 28 } do
+			twin(
+				"GaragePillar",
+				Vector3.new(2, 18, 2),
+				garage * CFrame.new(x, 9, z),
+				Color3.fromRGB(110, 110, 120),
+				Enum.Material.Concrete
+			)
+		end
+	end
+	-- some cover out front
+	barrier(base, 0, -45, false)
+	crate(base, 45, 30)
+	crate(base, -45, -30)
+end
+
+local function streetLines()
+	for k = 0, GRID do
+		local offset = -HALF + STREET / 2 + k * (BLOCK + STREET)
+		local color = Color3.fromRGB(230, 200, 70)
+		makePart(
+			"Line",
+			Vector3.new(0.5, 0.05, SPAN),
+			CFrame.new(offset, 0.03, 0),
+			color,
+			Enum.Material.SmoothPlastic
+		)
+		makePart(
+			"Line",
+			Vector3.new(SPAN, 0.05, 0.5),
+			CFrame.new(0, 0.03, offset),
+			color,
+			Enum.Material.SmoothPlastic
+		)
+	end
+end
+
+local function boundaryWalls()
+	local color = Color3.fromRGB(95, 95, 100)
+	local thickness = 4
+	for _, sign in { -1, 1 } do
+		local edge = sign * (HALF + thickness / 2)
+		makePart(
+			"BoundaryWall",
+			Vector3.new(thickness, WALL_HEIGHT, SPAN + thickness * 2),
+			CFrame.new(edge, WALL_HEIGHT / 2, 0),
+			color,
+			Enum.Material.Concrete
+		)
+		makePart(
+			"BoundaryWall",
+			Vector3.new(SPAN + thickness * 2, WALL_HEIGHT, thickness),
+			CFrame.new(0, WALL_HEIGHT / 2, edge),
+			color,
+			Enum.Material.Concrete
+		)
+	end
+end
+
+local function lobby()
+	local height = 220
+	local floor = makePart(
+		"Lobby",
+		Vector3.new(40, 1, 40),
+		CFrame.new(0, height, 0),
+		Color3.fromRGB(90, 90, 100),
+		Enum.Material.Metal
+	)
+	floor.Transparency = 0.2
 	for _, side in
-		{ Vector3.new(15, 0, 0), Vector3.new(-15, 0, 0), Vector3.new(0, 0, 15), Vector3.new(0, 0, -15) }
+		{ Vector3.new(20, 0, 0), Vector3.new(-20, 0, 0), Vector3.new(0, 0, 20), Vector3.new(0, 0, -20) }
 	do
-		local railSize = if side.X ~= 0 then Vector3.new(1, 4, 30) else Vector3.new(30, 4, 1)
+		local size = if side.X ~= 0 then Vector3.new(1, 5, 40) else Vector3.new(40, 5, 1)
 		local rail = makePart(
-			map,
 			"LobbyRail",
-			railSize,
-			Vector3.new(0, 82.5, 0) + side,
+			size,
+			CFrame.new(Vector3.new(0, height + 3, 0) + side),
 			Color3.fromRGB(90, 90, 100),
 			Enum.Material.Glass
 		)
@@ -190,12 +348,58 @@ function MapBuilder.build()
 	spawn.Anchored = true
 	spawn.Neutral = true
 	spawn.Size = Vector3.new(6, 1, 6)
-	spawn.Position = Vector3.new(0, 81, 0)
+	spawn.Position = Vector3.new(0, height + 1, 0)
 	spawn.Duration = 0 -- no forcefield
 	spawn.Transparency = 0.5
-	spawn.Parent = map
+	spawn.Parent = mapFolder
+end
 
-	return map
+function MapBuilder.build()
+	-- Studio's Baseplate template comes with its own SpawnLocation; remove it so everyone
+	-- spawns in our lobby.
+	for _, child in workspace:GetChildren() do
+		if child:IsA("SpawnLocation") then
+			child:Destroy()
+		end
+	end
+	local old = workspace:FindFirstChild("Map")
+	if old then
+		old:Destroy()
+	end
+	mapFolder = Instance.new("Folder")
+	mapFolder.Name = "Map"
+	mapFolder.Parent = workspace
+
+	local rng = Random.new(MAP_SEED)
+	local blueGarage = Config.Teams[1].garage
+
+	for i = 0, GRID - 1 do
+		for j = 0, GRID - 1 do
+			-- Only build one block of each twin pair; `twin` builds the other.
+			local index = i * GRID + j
+			local twinIndex = (GRID - 1 - i) * GRID + (GRID - 1 - j)
+			if index < twinIndex then
+				local base = CFrame.new(blockCenter(i, j))
+				if i == 0 and j == 0 then
+					garageBlock(base, blueGarage)
+				else
+					local roll = rng:NextNumber()
+					if roll < 0.5 then
+						cityBlock(base, rng)
+					elseif roll < 0.8 then
+						lotBlock(base, rng)
+					else
+						parkBlock(base, rng)
+					end
+				end
+			end
+		end
+	end
+
+	streetLines()
+	boundaryWalls()
+	lobby()
+	return mapFolder
 end
 
 return MapBuilder

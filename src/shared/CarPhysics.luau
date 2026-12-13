@@ -1,0 +1,179 @@
+--[[
+	CarPhysics
+	Arcade "raycast" car handling. Roblox's built-in wheel joints feel floaty and flip
+	easily, so instead each car is one solid body that floats on 4 invisible springs:
+
+	  - Suspension: from each corner we cast a ray down to the ground. The closer the
+	    ground, the harder that corner's spring pushes up (plus damping so it doesn't bounce).
+	  - Grip: each corner pushes against sideways sliding. Pull the handbrake and the
+	    rear corners lose most of their grip, so the back end slides out (drift).
+	  - Engine and brakes: a push forwards or backwards, only while wheels touch the ground.
+	  - Steering: we turn the car directly at a rate that depends on speed.
+
+	Whoever owns the car's physics runs this every frame: the driver's computer while
+	someone is driving (so it feels instant), and the server for parked cars.
+
+	A car model needs what CarBuilder makes: a "Chassis" part (PrimaryPart) with
+	Attachments WheelFL, WheelFR, WheelRL, WheelRR (each with a VectorForce),
+	and a "Center" attachment with a VectorForce "Drive" and a Torque "Upright".
+]]
+
+local Config = require(script.Parent.Config)
+
+local Car = Config.Car
+
+local CarPhysics = {}
+
+CarPhysics.WHEELS = { "WheelFL", "WheelFR", "WheelRL", "WheelRR" }
+
+local flipTimers: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+
+local function rayParams(car: Model): RaycastParams
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { car }
+	-- Use the car collision group so the rays ignore people (cars pass through people).
+	params.CollisionGroup = Config.CollisionGroups.Cars
+	return params
+end
+
+-- throttle: -1 (reverse) .. 1 (forward). steer: -1 (left) .. 1 (right). handbrake: true/false.
+function CarPhysics.step(car: Model, throttle: number, steer: number, handbrake: boolean, dt: number)
+	local chassis = car.PrimaryPart
+	if not chassis or chassis.Anchored then
+		return
+	end
+	local center = chassis:FindFirstChild("Center")
+	if not center then
+		return
+	end
+	if car:GetAttribute("Broken") then
+		throttle, steer = 0, 0
+	end
+
+	local cf = chassis.CFrame
+	local up, look, right = cf.UpVector, cf.LookVector, cf.RightVector
+	local mass = chassis.AssemblyMass
+	local gravity = workspace.Gravity
+	local velocity = chassis.AssemblyLinearVelocity
+	local forwardSpeed = velocity:Dot(look)
+
+	-- Spring stiffness so the car's weight squashes each spring by restCompression.
+	local stiffness = mass * gravity / (4 * Car.restCompression)
+	local damping = 2 * math.sqrt(stiffness * mass / 4) * Car.dampingRatio
+	local params = rayParams(car)
+
+	-- 1. Suspension and grip, one corner at a time.
+	local grounded = 0
+	for _, wheelName in CarPhysics.WHEELS do
+		local attachment = chassis:FindFirstChild(wheelName) :: Attachment?
+		local force = attachment and attachment:FindFirstChildOfClass("VectorForce")
+		if attachment and force then
+			local origin = attachment.WorldPosition
+			local result = workspace:Raycast(origin, -up * Car.rayLength, params)
+			local total = Vector3.zero
+			if result then
+				grounded += 1
+				local compression = Car.rayLength - result.Distance
+				local pointVelocity = chassis:GetVelocityAtPosition(origin)
+				local springSpeed = pointVelocity:Dot(up)
+				local push = math.max(0, compression * stiffness - springSpeed * damping)
+				total += up * push
+
+				local isRear = string.sub(wheelName, -2, -2) == "R"
+				local grip = if isRear and handbrake then Car.handbrakeGrip else Car.grip
+				local sideways = pointVelocity:Dot(right)
+				total -= right * sideways * (mass / 4) * grip
+			end
+			force.Force = total
+		end
+	end
+
+	-- 2. Engine and brakes.
+	local drive = Vector3.zero
+	if grounded >= 2 then
+		if throttle > 0.05 then
+			if forwardSpeed < -1 then
+				drive = look * mass * Car.brakeDeceleration
+			elseif forwardSpeed < Car.maxSpeed then
+				-- push a bit less as you get near top speed
+				local falloff = 1 - 0.6 * math.clamp(forwardSpeed / Car.maxSpeed, 0, 1)
+				drive = look * mass * Car.acceleration * throttle * falloff
+			end
+		elseif throttle < -0.05 then
+			if forwardSpeed > 1 then
+				drive = -look * mass * Car.brakeDeceleration
+			elseif forwardSpeed > -Car.reverseSpeed then
+				drive = look * mass * Car.reverseAcceleration * throttle
+			end
+		else
+			drive = -look * forwardSpeed * mass * Car.coastDrag
+		end
+		if handbrake and math.abs(forwardSpeed) > 0.5 then
+			drive -= look * math.sign(forwardSpeed) * mass * Car.handbrakeDeceleration
+		end
+	end
+	local driveForce = center:FindFirstChild("Drive") :: VectorForce?
+	if driveForce then
+		driveForce.Force = drive
+	end
+
+	-- 3. Steering: turn the car at a target rate around its own up axis.
+	local angular = chassis.AssemblyAngularVelocity
+	if grounded >= 2 then
+		local speed = math.abs(forwardSpeed)
+		local lowSpeed = math.clamp(speed / Car.fullSteerSpeed, 0, 1)
+		local highSpeed = 1 - (1 - Car.highSpeedTurnFactor) * math.clamp(speed / Car.maxSpeed, 0, 1)
+		local direction = if forwardSpeed >= 0 then 1 else -1
+		local boost = if handbrake then 1.35 else 1
+		local targetYaw = -steer * Car.turnRate * lowSpeed * highSpeed * direction * boost
+		local currentYaw = angular:Dot(up)
+		local newYaw = currentYaw + (targetYaw - currentYaw) * math.min(1, dt * Car.steerResponse)
+		angular += up * (newYaw - currentYaw)
+		chassis.AssemblyAngularVelocity = angular
+	end
+
+	-- 4. Keep the car upright-ish (stops wobbling and helps it land on its wheels).
+	local upright = center:FindFirstChild("Upright") :: Torque?
+	if upright then
+		local tilt = up:Cross(Vector3.yAxis)
+		local wobble = angular - up * angular:Dot(up)
+		local strength = if grounded >= 3 then 0.5 else 1
+		upright.Torque = (tilt * Car.uprightStrength * strength - wobble * Car.uprightDamping) * mass * 12
+	end
+
+	-- 5. Upside down and stopped for 2 seconds? Flip it back over.
+	if up.Y < 0.2 and velocity.Magnitude < 4 then
+		flipTimers[car] = (flipTimers[car] or 0) + dt
+		if flipTimers[car] > 2 then
+			flipTimers[car] = 0
+			local flatLook = Vector3.new(look.X, 0, look.Z)
+			if flatLook.Magnitude < 0.1 then
+				flatLook = Vector3.new(0, 0, -1)
+			end
+			local position = chassis.Position + Vector3.new(0, 4, 0)
+			chassis.CFrame = CFrame.lookAt(position, position + flatLook.Unit)
+			chassis.AssemblyLinearVelocity = Vector3.zero
+			chassis.AssemblyAngularVelocity = Vector3.zero
+		end
+	else
+		flipTimers[car] = 0
+	end
+end
+
+-- Turn off all the forces (used when a car stops being simulated by this computer).
+function CarPhysics.clearForces(car: Model)
+	local chassis = car.PrimaryPart
+	if not chassis then
+		return
+	end
+	for _, item in chassis:GetDescendants() do
+		if item:IsA("VectorForce") then
+			item.Force = Vector3.zero
+		elseif item:IsA("Torque") then
+			item.Torque = Vector3.zero
+		end
+	end
+end
+
+return CarPhysics
