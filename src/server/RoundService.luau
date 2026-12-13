@@ -1,6 +1,8 @@
 --[[
 	RoundService
-	The match loop. One match = rounds until a team wins Config.ROUNDS_TO_WIN.
+	The match loop. Before each match everyone votes for a gamemode in the lobby
+	(LobbyService), then the match runs with that mode's rules.
+	One match = rounds until a team wins Config.ROUNDS_TO_WIN.
 
 	Each round:
 	  1. Prep:     everyone spawns on foot in their team's garage next to 3 cars.
@@ -22,6 +24,8 @@ local VehicleService = require(script.Parent.VehicleService)
 local CombatService = require(script.Parent.CombatService)
 local RankedService = require(script.Parent.RankedService)
 local Dummies = require(script.Parent.Dummies)
+local LobbyService = require(script.Parent.LobbyService)
+local GameModes = require(ReplicatedStorage.Shared.GameModes)
 
 local Phase = Config.Phase
 
@@ -200,7 +204,7 @@ local function runRound(roundNumber: number): string?
 				info.name,
 				info.color.Color,
 				info.garage,
-				Config.SOLO_DUMMIES,
+				math.min(Config.SOLO_DUMMIES, Config.TEAM_SIZE),
 				Config.MAX_HEALTH,
 				getFolder("Dummies")
 			)
@@ -239,7 +243,7 @@ local function runRound(roundNumber: number): string?
 	return nil -- draw
 end
 
-local function runMatch()
+local function runMatch(mode: GameModes.Mode)
 	matchRunning = true
 	TeamService.assignAll()
 	RankedService.resetMatchStats()
@@ -285,11 +289,14 @@ local function runMatch()
 		end
 		return result
 	end
-	local blueChange, redChange = RankedService.applyMatchResult(
-		stillOn(startingBlue, blueName),
-		stillOn(startingRed, redName),
-		matchWinner
-	)
+	local blueChange, redChange = 0, 0
+	if mode.ranked then -- casual modes don't touch Elo
+		blueChange, redChange = RankedService.applyMatchResult(
+			stillOn(startingBlue, blueName),
+			stillOn(startingRed, redName),
+			matchWinner
+		)
+	end
 	local banner = if matchWinner then string.upper(matchWinner) .. " WINS THE MATCH" else "MATCH OVER"
 	if blueChange ~= 0 or redChange ~= 0 then
 		banner ..= string.format("  (Elo: Blue %+d, Red %+d)", blueChange, redChange)
@@ -331,10 +338,13 @@ function RoundService.start()
 			)
 			task.wait(1)
 		end
+		-- Lobby: everyone votes for the next gamemode, then its rules go into Config.
+		local mode = LobbyService.runVote()
+		GameModes.apply(Config, mode)
 		GameState.setPhase(Phase.Waiting, "Match starting...", Config.INTERMISSION_TIME)
 		task.wait(Config.INTERMISSION_TIME)
 		if #Players:GetPlayers() >= Config.MIN_PLAYERS then
-			runMatch()
+			runMatch(mode)
 		end
 	end
 end

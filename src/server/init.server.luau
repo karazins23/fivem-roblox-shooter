@@ -12,6 +12,7 @@ local DataService = require(script.DataService)
 local RankedService = require(script.RankedService)
 local CombatService = require(script.CombatService)
 local VehicleService = require(script.VehicleService)
+local LobbyService = require(script.LobbyService)
 local RoundService = require(script.RoundService)
 
 -- Cars and people pass through each other, so nobody can be run over.
@@ -26,4 +27,5 @@ DataService.init()
 RankedService.init()
 CombatService.init()
 VehicleService.init()
+LobbyService.init()
 RoundService.start() -- runs the match loop forever

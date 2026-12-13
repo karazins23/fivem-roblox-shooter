@@ -7,6 +7,8 @@
 local Config = {}
 
 -- Match rules ------------------------------------------------------------------
+-- These are the defaults (Ranked 5v5). The gamemode picked in the lobby overwrites
+-- TEAM_SIZE, CARS_PER_TEAM, ROUNDS_TO_WIN and ROUND_TIME: see shared/GameModes.luau.
 Config.TEAM_SIZE = 5 -- 5v5
 Config.ROUNDS_TO_WIN = 5 -- first to 5 rounds wins the match
 Config.MIN_PLAYERS = 1 -- players needed before a match starts (1 so you can test alone)
@@ -14,6 +16,8 @@ Config.CARS_PER_TEAM = 3
 
 -- Timings (seconds) --------------------------------------------------------------
 Config.INTERMISSION_TIME = 5 -- wait before a match starts
+Config.LOBBY_VOTE_TIME = 20 -- lobby: time to vote for the next gamemode
+Config.LOBBY_ALL_VOTED_TIME = 4 -- once everyone has voted, start this many seconds later
 Config.PREP_TIME = 5 -- start of each round: get in your cars (no shooting, no driving yet)
 Config.ROUND_TIME = 180 -- 3 minutes of fighting
 Config.ROUND_END_TIME = 5 -- pause after a round

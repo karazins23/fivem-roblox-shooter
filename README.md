@@ -29,6 +29,9 @@ stubbed Elo system. Nothing is pretty yet. It's built so we can test whether the
 | Elo on the player list, updated after each match | Working, but **not saved** (resets when the server closes) |
 | Real 3D models: drop car, building and tree models into `assets/Models` (see below) | Ready for models |
 | Realistic lighting: Future lighting, sky, sun rays, bloom, depth of field, reflections | Working |
+| Custom loading screen (logo, progress bar, tips) | Working |
+| Lobby menu: vote for a gamemode (Ranked 5v5, Casual 5v5, 2v2, 1v1), profile with rank and Elo, live server status | Working |
+| Free for all, Turf Wars, Private matches | Shown as "coming soon" in the menu |
 | Saving data (ProfileStore), matchmaking, sounds, minimap | Not yet |
 
 ---
@@ -256,9 +259,11 @@ src/
     Weapons.luau          Gun stats: damage, fire rate, magazine, spread, recoil...
     CarPhysics.luau       Car handling (suspension, grip, engine, steering)
     Elo.luau              Ranked rating math
+    GameModes.luau        Every gamemode in the lobby menu and its rules (add new modes here)
   server/                 -> ServerScriptService.Server
     init.server.luau      Starts everything
     RoundService.luau     The match loop: spawning, round wins, match end
+    LobbyService.luau     Gamemode voting between matches
     VehicleService.luau   Spawning cars, getting in/out (with animation), who simulates each car, car damage
     CarBuilder.luau       Builds a car out of parts
     CombatService.luau    Checks every shot and deals damage
@@ -277,7 +282,16 @@ src/
     WheelAnimator.luau    Spins and steers car wheels
     Hud.luau              Score, timer, crosshair, ammo, car speed, prompts, teammate markers
     Effects.luau          Tracers, muzzle flash, bullet impacts
+    LobbyMenu.luau        The main menu: gamemode cards, voting, profile, PLAY button (M to open)
+  loading/
+    LoadingScreen.client.luau  -> ReplicatedFirst. The loading screen (change the title and tips at the top)
 ```
+
+### Gamemodes
+Between matches everyone in the server votes in the lobby menu (press **M**). The mode with the most votes
+plays next; if nobody votes, Ranked plays. One server runs one match at a time, so everyone plays the mode
+that won. To add or change a mode, edit `src/shared/GameModes.luau`: each mode is just team size, cars per
+team, rounds to win, round length, and whether Elo counts.
 
 ### How shooting stays fair
 The client aims and draws the tracer instantly (so it feels good), then sends the shot to the server.

@@ -90,7 +90,8 @@ local function refreshTop()
 	local round = gameState:GetAttribute("Round") or 0
 	scoreLabel.Text = string.format("BLUE  %d  -  %d  RED", blue, red)
 	if round > 0 then
-		scoreLabel.Text ..= string.format("    (round %d, first to %d)", round, Config.ROUNDS_TO_WIN)
+		local roundsToWin = gameState:GetAttribute("RoundsToWin") or Config.ROUNDS_TO_WIN
+		scoreLabel.Text ..= string.format("    (round %d, first to %d)", round, roundsToWin)
 	end
 	bannerLabel.Text = gameState:GetAttribute("Banner") or ""
 end
